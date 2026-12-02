@@ -94,7 +94,9 @@ def respond(model: str, messages: list, root: Path, auto_approve: bool) -> dict:
 
         msg = choice.message
         entry = {"role": "assistant", "content": msg.content or ""}
-        if msg.tool_calls:
+        # A reply cut off by the length limit is not acted on, so its tool calls are dropped:
+        # history must never hold tool calls without matching tool results.
+        if msg.tool_calls and choice.finish_reason != "length":
             entry["tool_calls"] = [
                 {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}}
                 for c in msg.tool_calls

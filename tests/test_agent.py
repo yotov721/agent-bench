@@ -67,3 +67,13 @@ def test_malformed_tool_call_does_not_abort_an_eval_trial(root, monkeypatch):
     assert result["error"] is None
     assert result["tool_calls"] == 1 and result["ended"] == "done"
     assert fake.requests[1]["messages"][-1]["content"].startswith("Error:")
+
+
+def test_truncated_reply_with_tool_calls_leaves_a_valid_history(root, monkeypatch):
+    cut_off = reply("partial", tool_calls=[tool_call("list_dir", '{"path": "."}')], finish_reason="length")
+    monkeypatch.setattr(agent, "client", FakeClient([cut_off]))
+    messages = [{"role": "user", "content": "go"}]
+    stats = agent.respond("fake", messages, root, auto_approve=True)
+    assert stats["ended"] == "length" and stats["tool_calls"] == 0
+    assert messages[-1] == {"role": "assistant", "content": "partial"}
+    assert all("tool_calls" not in m for m in messages)
