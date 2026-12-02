@@ -173,3 +173,12 @@ def test_every_tool_definition_is_wellformed_and_dispatchable(root):
             assert "Unknown tool" not in str(e)
         except (OSError, KeyError):
             pass
+
+
+def test_shell_does_not_see_api_keys(root, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-TEST")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-TEST")
+    monkeypatch.setenv("AGENT_BENCH_HARMLESS", "visible")
+    out = execute(root, "run_shell", {"command": "env"})
+    assert "sk-or-TEST" not in out and "sk-lf-TEST" not in out
+    assert "AGENT_BENCH_HARMLESS=visible" in out

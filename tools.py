@@ -1,9 +1,13 @@
 """Tools the coding agent can call. All file paths are confined to the workspace root."""
 
+import os
 import subprocess
 from pathlib import Path
 
 MAX_OUTPUT_CHARS = 20_000
+
+# Credentials loaded from .env; kept out of run_shell so the model can't read (and send on) the keys.
+SECRET_ENV_VARS = {"OPENROUTER_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"}
 
 TOOLS = [
     {
@@ -143,7 +147,8 @@ def execute(root: Path, name: str, args: dict) -> str:
     if name == "run_shell":
         try:
             proc = subprocess.run(
-                args["command"], shell=True, cwd=root, capture_output=True, text=True, timeout=120
+                args["command"], shell=True, cwd=root, capture_output=True, text=True, timeout=120,
+                env={k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS},
             )
         except subprocess.TimeoutExpired:
             raise ToolError("Command timed out after 120s.")
