@@ -128,7 +128,10 @@ def execute(root: Path, name: str, args: dict) -> str:
         target = _resolve(root, args["path"])
         if not target.is_file():
             raise ToolError(f"'{args['path']}' is not a file.")
-        text = target.read_text()
+        try:
+            text = target.read_text()
+        except UnicodeDecodeError:
+            raise ToolError(f"'{args['path']}' is not a text file.")
         count = text.count(args["old_string"])
         if count == 0:
             raise ToolError("old_string not found.")

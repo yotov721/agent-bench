@@ -41,6 +41,13 @@ def test_read_binary_file_errors(root):
         execute(root, "read_file", {"path": "b.bin"})
 
 
+def test_edit_binary_file_errors(root):
+    (root / "b.bin").write_bytes(b"\xff\xfe\x00\x80")
+    with pytest.raises(ToolError, match="not a text file"):
+        execute(root, "edit_file", {"path": "b.bin", "old_string": "a", "new_string": "b"})
+    assert (root / "b.bin").read_bytes() == b"\xff\xfe\x00\x80"
+
+
 def test_read_truncates_large_files(root):
     (root / "big.txt").write_text("x" * (MAX_OUTPUT_CHARS + 500))
     out = execute(root, "read_file", {"path": "big.txt"})
