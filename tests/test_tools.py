@@ -159,6 +159,8 @@ def test_every_tool_definition_is_wellformed_and_dispatchable(root):
     names = [t["name"] for t in TOOLS]
     assert len(names) == len(set(names))
     for tool in TOOLS:
+        # agent.py sends only name, description and input_schema, so any other key would silently never reach the API.
+        assert set(tool) == {"name", "description", "input_schema"}
         schema = tool["input_schema"]
         assert schema["type"] == "object"
         assert schema["additionalProperties"] is False

@@ -15,7 +15,6 @@ TOOLS = [
     {
         "name": "list_dir",
         "description": "List files and directories at a path (relative to the workspace root).",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string", "description": "Directory path, '.' for the root."}},
@@ -26,7 +25,6 @@ TOOLS = [
     {
         "name": "read_file",
         "description": "Read a text file and return its contents.",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string"}},
@@ -37,7 +35,6 @@ TOOLS = [
     {
         "name": "write_file",
         "description": "Create or overwrite a file with the given content. Creates parent directories.",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -51,7 +48,6 @@ TOOLS = [
             "Replace one exact occurrence of old_string with new_string in a file. "
             "Fails if old_string is missing or appears more than once, so include enough context to be unique."
         ),
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
@@ -66,7 +62,6 @@ TOOLS = [
     {
         "name": "run_shell",
         "description": "Run a shell command in the workspace root and return exit code, stdout and stderr. The user must approve each command.",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"command": {"type": "string"}},
