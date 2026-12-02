@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import tempfile
 from pathlib import Path
 
 MAX_OUTPUT_CHARS = 20_000
@@ -142,16 +143,19 @@ def execute(root: Path, name: str, args: dict) -> str:
         return f"Edited {args['path']}."
 
     if name == "run_shell":
-        # stdin is closed so a prompting command can't read the user's terminal. The command runs in its own
-        # process group, which is killed afterwards so nothing it started in the background outlives it.
-        with subprocess.Popen(
-            args["command"], shell=True, cwd=root, text=True,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env={k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS},
-            start_new_session=True,
-        ) as proc:
+        # stdin is closed so a prompting command can't read the user's terminal. Output goes to temporary files
+        # and only the shell is waited on, so a process it backgrounds can't hold the call open. The command runs
+        # in its own process group, which is killed afterwards so nothing it started outlives it.
+        with tempfile.TemporaryFile("w+", errors="replace") as out, \
+                tempfile.TemporaryFile("w+", errors="replace") as err:
+            proc = subprocess.Popen(
+                args["command"], shell=True, cwd=root,
+                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                env={k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS},
+                start_new_session=True,
+            )
             try:
-                stdout, stderr = proc.communicate(timeout=SHELL_TIMEOUT)
+                proc.wait(timeout=SHELL_TIMEOUT)
             except subprocess.TimeoutExpired:
                 raise ToolError(f"Command timed out after {SHELL_TIMEOUT}s.")
             finally:
@@ -159,6 +163,10 @@ def execute(root: Path, name: str, args: dict) -> str:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass  # the group has already exited
+                proc.wait()
+            out.seek(0)
+            err.seek(0)
+            stdout, stderr = out.read(), err.read()
         return _truncate(f"exit code: {proc.returncode}\nstdout:\n{stdout}\nstderr:\n{stderr}")
 
     raise ToolError(f"Unknown tool '{name}'.")

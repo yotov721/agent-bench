@@ -198,10 +198,18 @@ def test_shell_does_not_read_the_terminal(root):
     assert "got:[]" in execute(root, "run_shell", {"command": 'read x; echo "got:[$x]"'})
 
 
+def test_shell_returns_without_waiting_for_background_processes(root, monkeypatch):
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 5)
+    out = execute(root, "run_shell", {"command": "sleep 30 & echo $! > bg.pid; echo started"})
+    assert out.startswith("exit code: 0")
+    assert "started" in out
+    assert _wait_until_gone(int((root / "bg.pid").read_text()))
+
+
 def test_shell_timeout_kills_background_processes(root, monkeypatch):
     monkeypatch.setattr(tools, "SHELL_TIMEOUT", 1)
     with pytest.raises(ToolError, match="timed out"):
-        execute(root, "run_shell", {"command": "sleep 30 & echo $! > bg.pid; echo started"})
+        execute(root, "run_shell", {"command": "sleep 30 & echo $! > bg.pid; sleep 30"})
     assert _wait_until_gone(int((root / "bg.pid").read_text()))
 
 
