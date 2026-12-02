@@ -94,11 +94,9 @@ def _truncate(text: str) -> str:
 def describe_call(name: str, args: dict) -> str:
     """Human-readable summary used for approval prompts and logs."""
     if name == "run_shell":
-        return f"run_shell: {args['command']}"
-    if name == "edit_file":
-        return f"edit_file: {args['path']}"
+        return f"run_shell: {args.get('command', '')}"
     if name == "write_file":
-        return f"write_file: {args['path']} ({len(args['content'])} chars)"
+        return f"write_file: {args.get('path', '')} ({len(str(args.get('content', '')))} chars)"
     return f"{name}: {args.get('path', '')}"
 
 

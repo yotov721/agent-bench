@@ -50,6 +50,8 @@ def run_tool(root: Path, call, auto_approve: bool) -> dict:
         args = json.loads(call.function.arguments or "{}")
     except json.JSONDecodeError:
         args, content, is_error = {}, "Error: tool arguments were not valid JSON.", True
+    if not is_error and not isinstance(args, dict):
+        args, content, is_error = {}, "Error: tool arguments must be a JSON object.", True
 
     with tracing.tool_span(name, args) as span:
         if not is_error:
@@ -59,8 +61,10 @@ def run_tool(root: Path, call, auto_approve: bool) -> dict:
                 print(f"  -> {describe_call(name, args)}")
                 try:
                     content = execute(root, name, args)
-                except (ToolError, OSError, KeyError, TypeError) as e:
-                    content, is_error = f"Error: {e!r}" if isinstance(e, (KeyError, TypeError)) else f"Error: {e}", True
+                except (ToolError, OSError) as e:
+                    content, is_error = f"Error: {e}", True
+                except Exception as e:  # a bad call from the model must never crash the loop
+                    content, is_error = f"Error: {e!r}", True
         span.update(output=content, is_error=is_error)
     return {"role": "tool", "tool_call_id": call.id, "content": content}
 
