@@ -47,15 +47,15 @@ flowchart TD
     task["evals/tasks/NN_name/<br/>task.md + project/"] --> copy["run_evals.py copies project/<br/>to a temp folder"]
     copy --> run["Agent loop runs there<br/>tools auto-approved, 40-call cap"]
     run --> check["check.py grades the temp folder<br/>(hidden from the agent)"]
-    check -- "exit 0" --> pass([pass])
-    check -- "non-zero" --> fail([fail])
+    check -- "all tests ran and passed" --> pass([pass])
+    check -- "otherwise" --> fail([fail])
     pass --> save["evals/results/model.json<br/>saved after every trial"]
     fail --> save
     run -. "API error" .-> retry["retry up to 3 times, then redo on the<br/>next run (never scored as a failure)"]
 ```
 
 For each task the runner copies `project/` to a temp folder, lets the agent work with auto-approved tools,
-then runs `check.py` in that folder. Exit code 0 is a pass. Nobody judges the output by eye.
+then runs `check.py` in that folder. It passes only if the check exits 0 after its tests actually ran and passed. Nobody judges the output by eye.
 
 ## The tasks
 

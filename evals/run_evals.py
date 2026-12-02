@@ -25,6 +25,9 @@ RESULTS_DIR = ROOT / "evals" / "results"
 CHECK_TIMEOUT = 60
 RATE_LIMIT_RETRIES = 3
 DAILY_LIMIT_MARKER = "free-models-per-day"
+# unittest's closing summary. Exit code 0 alone is not enough: a module that calls sys.exit(0) when the
+# grader imports it would exit cleanly before any test ran.
+UNITTEST_PASSED = re.compile(r"^Ran [1-9]\d* tests? in [^\n]*\n\nOK( \([^)\n]*\))?\s*\Z", re.M)
 
 
 def task_dirs(names: list[str] | None) -> list[Path]:
@@ -43,7 +46,8 @@ def grade(task: Path, workdir: Path) -> tuple[bool, str]:
         )
     except subprocess.TimeoutExpired:
         return False, "check timed out"
-    return proc.returncode == 0, (proc.stderr or proc.stdout).strip()[-500:]
+    passed = proc.returncode == 0 and UNITTEST_PASSED.search(proc.stderr) is not None
+    return passed, (proc.stderr or proc.stdout).strip()[-500:]
 
 
 def validate(tasks: list[Path]) -> bool:
