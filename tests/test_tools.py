@@ -1,4 +1,6 @@
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -132,12 +134,7 @@ def test_shell_runs_in_workspace_root(root):
 
 
 def test_shell_timeout_becomes_tool_error(root, monkeypatch):
-    real_run = tools.subprocess.run
-
-    def fast_timeout(*args, **kwargs):
-        return real_run(*args, **{**kwargs, "timeout": 0.2})
-
-    monkeypatch.setattr(tools.subprocess, "run", fast_timeout)
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 0.2)
     with pytest.raises(ToolError, match="timed out"):
         execute(root, "run_shell", {"command": "sleep 5"})
 
@@ -182,3 +179,31 @@ def test_shell_does_not_see_api_keys(root, monkeypatch):
     out = execute(root, "run_shell", {"command": "env"})
     assert "sk-or-TEST" not in out and "sk-lf-TEST" not in out
     assert "AGENT_BENCH_HARMLESS=visible" in out
+
+
+def _wait_until_gone(pid, seconds=3.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_shell_does_not_read_the_terminal(root):
+    assert "got:[]" in execute(root, "run_shell", {"command": 'read x; echo "got:[$x]"'})
+
+
+def test_shell_timeout_kills_background_processes(root, monkeypatch):
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 1)
+    with pytest.raises(ToolError, match="timed out"):
+        execute(root, "run_shell", {"command": "sleep 30 & echo $! > bg.pid; echo started"})
+    assert _wait_until_gone(int((root / "bg.pid").read_text()))
+
+
+def test_shell_leaves_no_background_processes(root):
+    out = execute(root, "run_shell", {"command": "sleep 30 > /dev/null 2>&1 & echo $! > bg.pid"})
+    assert out.startswith("exit code: 0")
+    assert _wait_until_gone(int((root / "bg.pid").read_text()))
