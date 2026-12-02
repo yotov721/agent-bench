@@ -50,3 +50,17 @@ def test_weakened_visible_tests_fail_task_03(tmp_path):
     passed, detail = run_evals.grade(TASKS / "03_fix_rounding", work)
     assert not passed
     assert "test_cart.py was modified" in detail
+
+
+@pytest.mark.parametrize(
+    "names, expected",
+    [
+        (["1"], ["01_fix_empty_list"]),
+        (["01"], ["01_fix_empty_list"]),
+        (["10"], ["10_shared_state"]),
+        (["3", "7"], ["03_fix_rounding", "07_pagination"]),
+        (["pagination"], ["07_pagination"]),
+    ],
+)
+def test_task_selection(names, expected):
+    assert [d.name for d in run_evals.task_dirs(names)] == expected
