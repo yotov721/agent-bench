@@ -25,12 +25,23 @@ RESULTS_DIR = ROOT / "evals" / "results"
 CHECK_TIMEOUT = 60
 RATE_LIMIT_RETRIES = 3
 DAILY_LIMIT_MARKER = "free-models-per-day"
+# unittest's closing summary. Exit code 0 alone is not enough: a module that calls sys.exit(0) when the
+# grader imports it would exit cleanly before any test ran.
+UNITTEST_PASSED = re.compile(r"^Ran [1-9]\d* tests? in [^\n]*\n\nOK( \([^)\n]*\))?\s*\Z", re.M)
+
+
+def matches(name: str, task: str) -> bool:
+    """A number selects the task with that number ("1" is 01 only, not 10); any other text matches part of the name."""
+    if name.isdigit():
+        number = task.split("_", 1)[0]
+        return number.isdigit() and int(number) == int(name)
+    return name in task
 
 
 def task_dirs(names: list[str] | None) -> list[Path]:
     dirs = sorted(p for p in TASKS_DIR.iterdir() if p.is_dir())
     if names:
-        dirs = [d for d in dirs if any(n in d.name for n in names)]
+        dirs = [d for d in dirs if any(matches(n, d.name) for n in names)]
     return dirs
 
 
@@ -43,7 +54,10 @@ def grade(task: Path, workdir: Path) -> tuple[bool, str]:
         )
     except subprocess.TimeoutExpired:
         return False, "check timed out"
-    return proc.returncode == 0, (proc.stderr or proc.stdout).strip()[-500:]
+    passed = proc.returncode == 0 and UNITTEST_PASSED.search(proc.stderr) is not None
+    # Results are committed, so keep the local checkout path out of the output (tracebacks and warnings name check.py).
+    output = (proc.stderr or proc.stdout).replace(str(task), "<task>")
+    return passed, output.strip()[-500:]
 
 
 def validate(tasks: list[Path]) -> bool:
@@ -139,7 +153,7 @@ def main() -> None:
     parser.add_argument("--validate", action="store_true", help="check the tasks, no model calls")
     parser.add_argument("--model", help="OpenRouter model id")
     parser.add_argument("--trials", type=int, default=1, help="runs per task (models are flaky, use 3+)")
-    parser.add_argument("--tasks", nargs="*", help="only tasks whose name contains one of these")
+    parser.add_argument("--tasks", nargs="*", help="only these tasks: a number (1 or 01) or part of a name")
     args = parser.parse_args()
 
     tasks = task_dirs(args.tasks)

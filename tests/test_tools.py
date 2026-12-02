@@ -1,4 +1,6 @@
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,13 @@ def test_read_binary_file_errors(root):
     (root / "b.bin").write_bytes(b"\xff\xfe\x00\x80")
     with pytest.raises(ToolError, match="not a text file"):
         execute(root, "read_file", {"path": "b.bin"})
+
+
+def test_edit_binary_file_errors(root):
+    (root / "b.bin").write_bytes(b"\xff\xfe\x00\x80")
+    with pytest.raises(ToolError, match="not a text file"):
+        execute(root, "edit_file", {"path": "b.bin", "old_string": "a", "new_string": "b"})
+    assert (root / "b.bin").read_bytes() == b"\xff\xfe\x00\x80"
 
 
 def test_read_truncates_large_files(root):
@@ -125,12 +134,7 @@ def test_shell_runs_in_workspace_root(root):
 
 
 def test_shell_timeout_becomes_tool_error(root, monkeypatch):
-    real_run = tools.subprocess.run
-
-    def fast_timeout(*args, **kwargs):
-        return real_run(*args, **{**kwargs, "timeout": 0.2})
-
-    monkeypatch.setattr(tools.subprocess, "run", fast_timeout)
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 0.2)
     with pytest.raises(ToolError, match="timed out"):
         execute(root, "run_shell", {"command": "sleep 5"})
 
@@ -155,6 +159,8 @@ def test_every_tool_definition_is_wellformed_and_dispatchable(root):
     names = [t["name"] for t in TOOLS]
     assert len(names) == len(set(names))
     for tool in TOOLS:
+        # agent.py sends only name, description and input_schema, so any other key would silently never reach the API.
+        assert set(tool) == {"name", "description", "input_schema"}
         schema = tool["input_schema"]
         assert schema["type"] == "object"
         assert schema["additionalProperties"] is False
@@ -166,3 +172,60 @@ def test_every_tool_definition_is_wellformed_and_dispatchable(root):
             assert "Unknown tool" not in str(e)
         except (OSError, KeyError):
             pass
+
+
+def test_shell_does_not_see_api_keys(root, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-TEST")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-TEST")
+    monkeypatch.setenv("AGENT_BENCH_HARMLESS", "visible")
+    out = execute(root, "run_shell", {"command": "env"})
+    assert "sk-or-TEST" not in out and "sk-lf-TEST" not in out
+    assert "AGENT_BENCH_HARMLESS=visible" in out
+
+
+def _wait_until_gone(pid, seconds=3.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_shell_does_not_read_the_terminal(root):
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"typed\n")
+    os.close(write_end)
+    saved_stdin = os.dup(0)
+    try:
+        os.dup2(read_end, 0)
+        out = execute(root, "run_shell", {"command": 'read x; echo "got:[$x]"'})
+    finally:
+        os.dup2(saved_stdin, 0)
+        os.close(saved_stdin)
+        os.close(read_end)
+    assert "got:[]" in out
+    assert "typed" not in out
+
+
+def test_shell_returns_without_waiting_for_background_processes(root, monkeypatch):
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 5)
+    out = execute(root, "run_shell", {"command": "sleep 30 & echo $! > bg.pid; echo started"})
+    assert out.startswith("exit code: 0")
+    assert "started" in out
+    assert _wait_until_gone(int((root / "bg.pid").read_text()))
+
+
+def test_shell_timeout_kills_background_processes(root, monkeypatch):
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 1)
+    with pytest.raises(ToolError, match="timed out"):
+        execute(root, "run_shell", {"command": "sleep 30 & echo $! > bg.pid; sleep 30"})
+    assert _wait_until_gone(int((root / "bg.pid").read_text()))
+
+
+def test_shell_leaves_no_background_processes(root):
+    out = execute(root, "run_shell", {"command": "sleep 30 > /dev/null 2>&1 & echo $! > bg.pid"})
+    assert out.startswith("exit code: 0")
+    assert _wait_until_gone(int((root / "bg.pid").read_text()))

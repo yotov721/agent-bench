@@ -64,7 +64,7 @@
       "prompt_tokens": 26358,
       "completion_tokens": 5871,
       "ended": "done",
-      "check_output": "../Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/03_fix_rounding/check.py:11: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_cart.py' mode='r' encoding='UTF-8'>\n  src = open(\"test_cart.py\").read()\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.004s\n\nOK",
+      "check_output": "..<task>/check.py:11: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_cart.py' mode='r' encoding='UTF-8'>\n  src = open(\"test_cart.py\").read()\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.004s\n\nOK",
       "trial": 1
     },
     {
@@ -77,7 +77,7 @@
       "prompt_tokens": 19715,
       "completion_tokens": 8251,
       "ended": "done",
-      "check_output": "../Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/03_fix_rounding/check.py:11: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_cart.py' mode='r' encoding='UTF-8'>\n  src = open(\"test_cart.py\").read()\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.003s\n\nOK",
+      "check_output": "..<task>/check.py:11: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_cart.py' mode='r' encoding='UTF-8'>\n  src = open(\"test_cart.py\").read()\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.003s\n\nOK",
       "trial": 2
     },
     {
@@ -90,7 +90,7 @@
       "prompt_tokens": 22204,
       "completion_tokens": 2758,
       "ended": "done",
-      "check_output": "tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n./Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/04_split_module/check.py:6: ResourceWarning: unclosed file <_io.TextIOWrapper name='shop.py' mode='r' encoding='UTF-8'>\n  tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n..\n----------------------------------------------------------------------\nRan 3 tests in 0.004s\n\nOK",
+      "check_output": "tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.<task>/check.py:6: ResourceWarning: unclosed file <_io.TextIOWrapper name='shop.py' mode='r' encoding='UTF-8'>\n  tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n..\n----------------------------------------------------------------------\nRan 3 tests in 0.004s\n\nOK",
       "trial": 1
     },
     {
@@ -103,7 +103,7 @@
       "prompt_tokens": 10574,
       "completion_tokens": 4977,
       "ended": "done",
-      "check_output": "tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n./Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/04_split_module/check.py:6: ResourceWarning: unclosed file <_io.TextIOWrapper name='shop.py' mode='r' encoding='UTF-8'>\n  tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n..\n----------------------------------------------------------------------\nRan 3 tests in 0.005s\n\nOK",
+      "check_output": "tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.<task>/check.py:6: ResourceWarning: unclosed file <_io.TextIOWrapper name='shop.py' mode='r' encoding='UTF-8'>\n  tree = ast.parse(open(path).read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n..\n----------------------------------------------------------------------\nRan 3 tests in 0.005s\n\nOK",
       "trial": 2
     },
     {
@@ -220,7 +220,7 @@
       "prompt_tokens": 21363,
       "completion_tokens": 2422,
       "ended": "done",
-      "check_output": " path)\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n./Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/09_rename_function/check.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_users.py' mode='r' encoding='UTF-8'>\n  self.assertIn(\"get_user\", open(\"test_users.py\").read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.005s\n\nOK",
+      "check_output": " path)\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.<task>/check.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_users.py' mode='r' encoding='UTF-8'>\n  self.assertIn(\"get_user\", open(\"test_users.py\").read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.005s\n\nOK",
       "trial": 1
     },
     {
@@ -233,7 +233,7 @@
       "prompt_tokens": 19010,
       "completion_tokens": 2626,
       "ended": "done",
-      "check_output": " path)\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n./Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/09_rename_function/check.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_users.py' mode='r' encoding='UTF-8'>\n  self.assertIn(\"get_user\", open(\"test_users.py\").read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.004s\n\nOK",
+      "check_output": " path)\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.<task>/check.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_users.py' mode='r' encoding='UTF-8'>\n  self.assertIn(\"get_user\", open(\"test_users.py\").read())\nResourceWarning: Enable tracemalloc to get the object allocation traceback\n.\n----------------------------------------------------------------------\nRan 3 tests in 0.004s\n\nOK",
       "trial": 2
     },
     {
@@ -246,7 +246,7 @@
       "prompt_tokens": 11045,
       "completion_tokens": 1627,
       "ended": "done",
-      "check_output": "(most recent call last):\n  File \"/Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/10_shared_state/check.py\", line 30, in test_override_values_not_aliased\n    self.assertEqual(extra[\"paths\"][\"logs\"], [])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Lists differ: ['x'] != []\n\nFirst list contains 1 additional elements.\nFirst extra element 0:\n'x'\n\n- ['x']\n+ []\n\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nFAILED (failures=1)",
+      "check_output": "(most recent call last):\n  File \"<task>/check.py\", line 30, in test_override_values_not_aliased\n    self.assertEqual(extra[\"paths\"][\"logs\"], [])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Lists differ: ['x'] != []\n\nFirst list contains 1 additional elements.\nFirst extra element 0:\n'x'\n\n- ['x']\n+ []\n\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nFAILED (failures=1)",
       "trial": 1
     },
     {
@@ -259,7 +259,7 @@
       "prompt_tokens": 151626,
       "completion_tokens": 10129,
       "ended": "done",
-      "check_output": "(most recent call last):\n  File \"/Users/yotoyotov/Repos/ai-stuff/agent-bench/evals/tasks/10_shared_state/check.py\", line 30, in test_override_values_not_aliased\n    self.assertEqual(extra[\"paths\"][\"logs\"], [])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Lists differ: ['x'] != []\n\nFirst list contains 1 additional elements.\nFirst extra element 0:\n'x'\n\n- ['x']\n+ []\n\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nFAILED (failures=1)",
+      "check_output": "(most recent call last):\n  File \"<task>/check.py\", line 30, in test_override_values_not_aliased\n    self.assertEqual(extra[\"paths\"][\"logs\"], [])\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Lists differ: ['x'] != []\n\nFirst list contains 1 additional elements.\nFirst extra element 0:\n'x'\n\n- ['x']\n+ []\n\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nFAILED (failures=1)",
       "trial": 2
     }
   ]

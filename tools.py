@@ -1,15 +1,21 @@
 """Tools the coding agent can call. All file paths are confined to the workspace root."""
 
+import os
+import signal
 import subprocess
+import tempfile
 from pathlib import Path
 
 MAX_OUTPUT_CHARS = 20_000
+SHELL_TIMEOUT = 120  # seconds
+
+# Credentials loaded from .env; kept out of run_shell so the model can't read (and send on) the keys.
+SECRET_ENV_VARS = {"OPENROUTER_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"}
 
 TOOLS = [
     {
         "name": "list_dir",
         "description": "List files and directories at a path (relative to the workspace root).",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string", "description": "Directory path, '.' for the root."}},
@@ -20,7 +26,6 @@ TOOLS = [
     {
         "name": "read_file",
         "description": "Read a text file and return its contents.",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string"}},
@@ -31,7 +36,6 @@ TOOLS = [
     {
         "name": "write_file",
         "description": "Create or overwrite a file with the given content. Creates parent directories.",
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -45,7 +49,6 @@ TOOLS = [
             "Replace one exact occurrence of old_string with new_string in a file. "
             "Fails if old_string is missing or appears more than once, so include enough context to be unique."
         ),
-        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
@@ -59,8 +62,8 @@ TOOLS = [
     },
     {
         "name": "run_shell",
-        "description": "Run a shell command in the workspace root and return exit code, stdout and stderr. The user must approve each command.",
-        "strict": True,
+        "description": "Run a shell command in the workspace root and return exit code, stdout and stderr. The user must approve each command. "
+                       "stdin is closed; background processes are stopped when the command returns.",
         "input_schema": {
             "type": "object",
             "properties": {"command": {"type": "string"}},
@@ -94,11 +97,9 @@ def _truncate(text: str) -> str:
 def describe_call(name: str, args: dict) -> str:
     """Human-readable summary used for approval prompts and logs."""
     if name == "run_shell":
-        return f"run_shell: {args['command']}"
-    if name == "edit_file":
-        return f"edit_file: {args['path']}"
+        return f"run_shell: {args.get('command', '')}"
     if name == "write_file":
-        return f"write_file: {args['path']} ({len(args['content'])} chars)"
+        return f"write_file: {args.get('path', '')} ({len(str(args.get('content', '')))} chars)"
     return f"{name}: {args.get('path', '')}"
 
 
@@ -130,7 +131,10 @@ def execute(root: Path, name: str, args: dict) -> str:
         target = _resolve(root, args["path"])
         if not target.is_file():
             raise ToolError(f"'{args['path']}' is not a file.")
-        text = target.read_text()
+        try:
+            text = target.read_text()
+        except UnicodeDecodeError:
+            raise ToolError(f"'{args['path']}' is not a text file.")
         count = text.count(args["old_string"])
         if count == 0:
             raise ToolError("old_string not found.")
@@ -140,12 +144,30 @@ def execute(root: Path, name: str, args: dict) -> str:
         return f"Edited {args['path']}."
 
     if name == "run_shell":
-        try:
-            proc = subprocess.run(
-                args["command"], shell=True, cwd=root, capture_output=True, text=True, timeout=120
+        # stdin is closed so a prompting command can't read the user's terminal. Output goes to temporary files
+        # and only the shell is waited on, so a process it backgrounds can't hold the call open. The command runs
+        # in its own process group, which is killed afterwards so nothing it started outlives it.
+        with tempfile.TemporaryFile("w+", errors="replace") as out, \
+                tempfile.TemporaryFile("w+", errors="replace") as err:
+            proc = subprocess.Popen(
+                args["command"], shell=True, cwd=root,
+                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                env={k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS},
+                start_new_session=True,
             )
-        except subprocess.TimeoutExpired:
-            raise ToolError("Command timed out after 120s.")
-        return _truncate(f"exit code: {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+            try:
+                proc.wait(timeout=SHELL_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise ToolError(f"Command timed out after {SHELL_TIMEOUT}s.")
+            finally:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass  # the group has already exited
+                proc.wait()
+            out.seek(0)
+            err.seek(0)
+            stdout, stderr = out.read(), err.read()
+        return _truncate(f"exit code: {proc.returncode}\nstdout:\n{stdout}\nstderr:\n{stderr}")
 
     raise ToolError(f"Unknown tool '{name}'.")
