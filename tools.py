@@ -62,7 +62,8 @@ TOOLS = [
     },
     {
         "name": "run_shell",
-        "description": "Run a shell command in the workspace root and return exit code, stdout and stderr. The user must approve each command.",
+        "description": "Run a shell command in the workspace root and return exit code, stdout and stderr. The user must approve each command. "
+                       "stdin is closed; background processes are stopped when the command returns.",
         "input_schema": {
             "type": "object",
             "properties": {"command": {"type": "string"}},

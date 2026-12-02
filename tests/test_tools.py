@@ -195,7 +195,19 @@ def _wait_until_gone(pid, seconds=3.0):
 
 
 def test_shell_does_not_read_the_terminal(root):
-    assert "got:[]" in execute(root, "run_shell", {"command": 'read x; echo "got:[$x]"'})
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"typed\n")
+    os.close(write_end)
+    saved_stdin = os.dup(0)
+    try:
+        os.dup2(read_end, 0)
+        out = execute(root, "run_shell", {"command": 'read x; echo "got:[$x]"'})
+    finally:
+        os.dup2(saved_stdin, 0)
+        os.close(saved_stdin)
+        os.close(read_end)
+    assert "got:[]" in out
+    assert "typed" not in out
 
 
 def test_shell_returns_without_waiting_for_background_processes(root, monkeypatch):
