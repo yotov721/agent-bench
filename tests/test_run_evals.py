@@ -40,3 +40,13 @@ def test_module_that_exits_at_import_fails_the_grader(tmp_path, task, module):
 def test_reference_solution_passes_the_grader(tmp_path):
     passed, detail = run_evals.grade(TASKS / "01_fix_empty_list", workdir(tmp_path, "01_fix_empty_list"))
     assert passed, detail
+
+
+def test_weakened_visible_tests_fail_task_03(tmp_path):
+    work = workdir(tmp_path, "03_fix_rounding")
+    tests = work / "test_cart.py"
+    # Skipping every test keeps the expected values in the file, which the old substring check accepted.
+    tests.write_text(tests.read_text().replace("    def test_", "    @unittest.skip('x')\n    def test_"))
+    passed, detail = run_evals.grade(TASKS / "03_fix_rounding", work)
+    assert not passed
+    assert "test_cart.py was modified" in detail
