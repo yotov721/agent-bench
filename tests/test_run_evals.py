@@ -64,3 +64,17 @@ def test_weakened_visible_tests_fail_task_03(tmp_path):
 )
 def test_task_selection(names, expected):
     assert [d.name for d in run_evals.task_dirs(names)] == expected
+
+
+def test_grader_output_has_no_local_paths(tmp_path):
+    work = workdir(tmp_path, "10_shared_state", solved=False)
+    passed, detail = run_evals.grade(TASKS / "10_shared_state", work)
+    assert not passed
+    assert 'File "<task>/check.py"' in detail
+    assert str(ROOT) not in detail
+
+
+@pytest.mark.parametrize("task", sorted(p.name for p in TASKS.iterdir() if p.is_dir()))
+def test_graders_leave_no_resource_warnings(tmp_path, task):
+    _, detail = run_evals.grade(TASKS / task, workdir(tmp_path, task))
+    assert "ResourceWarning" not in detail

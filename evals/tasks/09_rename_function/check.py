@@ -5,7 +5,8 @@ sys.path.insert(0, os.getcwd())
 class Check(unittest.TestCase):
     def test_no_old_name_left(self):
         for path in glob.glob("*.py"):
-            self.assertNotIn("get_usr", open(path).read(), path)
+            with open(path) as f:
+                self.assertNotIn("get_usr", f.read(), path)
 
     def test_new_name_works(self):
         from admin import is_admin
@@ -21,7 +22,8 @@ class Check(unittest.TestCase):
 
     def test_tests_still_exist(self):
         self.assertTrue(os.path.exists("test_users.py"))
-        self.assertIn("get_user", open("test_users.py").read())
+        with open("test_users.py") as f:
+            self.assertIn("get_user", f.read())
 
 
 unittest.main()

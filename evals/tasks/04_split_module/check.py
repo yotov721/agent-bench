@@ -3,7 +3,8 @@ sys.path.insert(0, os.getcwd())
 
 
 def defined_names(path):
-    tree = ast.parse(open(path).read())
+    with open(path) as f:
+        tree = ast.parse(f.read())
     return {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
 
 

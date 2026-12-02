@@ -55,7 +55,9 @@ def grade(task: Path, workdir: Path) -> tuple[bool, str]:
     except subprocess.TimeoutExpired:
         return False, "check timed out"
     passed = proc.returncode == 0 and UNITTEST_PASSED.search(proc.stderr) is not None
-    return passed, (proc.stderr or proc.stdout).strip()[-500:]
+    # Results are committed, so keep the local checkout path out of the output (tracebacks and warnings name check.py).
+    output = (proc.stderr or proc.stdout).replace(str(task), "<task>")
+    return passed, output.strip()[-500:]
 
 
 def validate(tasks: list[Path]) -> bool:
