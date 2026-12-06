@@ -19,6 +19,19 @@ BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 MAX_TOKENS = 8000
 MAX_TURNS = 40  # safety cap on model calls per user message
 
+# Loop guard (opt-in): limits that count as "not making progress".
+REPEAT_LIMIT = 3  # the same tool call, with identical arguments, this many times in a row
+REWRITE_LIMIT = 6  # writes or edits to the same file
+NUDGE_REPEAT = (
+    "You have made the same tool call with the same arguments {count} times in a row, and it is not making progress. "
+    "Try something different, or stop and report what you found."
+)
+NUDGE_REWRITE = (
+    "You have changed {path} {count} times. Check whether the task is already done before changing it again; "
+    "if it is, stop and report."
+)
+NUDGE_EMPTY = "Your last reply had no text and no tool call. Continue with the task, or reply with a short summary if you are done."
+
 SYSTEM_PROMPT = """You are a coding assistant working inside a project directory.
 Use the tools to explore the code before changing it, make focused edits, and run commands (tests, linters) to check your work.
 File paths are relative to the project root. Be concise when reporting what you did."""
@@ -75,14 +88,66 @@ def run_tool(root: Path, call, auto_approve: bool, nav_tools: bool = False) -> d
     return {"role": "tool", "tool_call_id": call.id, "content": content}
 
 
-def respond(model: str, messages: list, root: Path, auto_approve: bool, nav_tools: bool = False) -> dict:
+class LoopGuard:
+    """Spots a run that is not making progress: the same tool call over and over, the same file rewritten again
+    and again, or a reply with neither text nor a tool call. The first time, the model gets one corrective message;
+    the next time, the run ends."""
+
+    def __init__(self):
+        self.last_call = None
+        self.repeats = 0
+        self.writes: dict[str, int] = {}
+        self.nudged = False
+
+    def after_tool_calls(self, calls) -> str | None:
+        """Count this turn's tool calls; return the corrective message if a limit was reached."""
+        for call in calls:
+            try:
+                args = json.loads(call.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = call.function.arguments
+            key = (call.function.name, json.dumps(args, sort_keys=True))
+            self.repeats = self.repeats + 1 if key == self.last_call else 1
+            self.last_call = key
+            if call.function.name in ("write_file", "edit_file") and isinstance(args, dict):
+                path = os.path.normpath(str(args.get("path", "")))
+                self.writes[path] = self.writes.get(path, 0) + 1
+        if self.repeats >= REPEAT_LIMIT:
+            count, self.repeats = self.repeats, 0  # after a nudge the count starts again
+            return NUDGE_REPEAT.format(count=count)
+        for path, count in self.writes.items():
+            if count >= REWRITE_LIMIT:
+                self.writes[path] = 0
+                return NUDGE_REWRITE.format(path=path, count=count)
+        return None
+
+    def nudge(self, messages: list, text: str, stats: dict) -> bool:
+        """Send the corrective message once. Returns False when it was already sent, so the run should end."""
+        if self.nudged:
+            print("\n[No progress after a corrective message; stopping.]")
+            stats["ended"] = "no_progress"
+            return False
+        self.nudged = True
+        stats["nudges"] += 1
+        print(f"\n[Loop guard: {text}]")
+        messages.append({"role": "user", "content": text})
+        return True
+
+
+def respond(
+    model: str, messages: list, root: Path, auto_approve: bool, nav_tools: bool = False, loop_guard: bool = False
+) -> dict:
     """Run the agent loop for the latest user message, appending to `messages` in place.
     nav_tools (off by default) also offers the paged read_file and the search tool.
 
     Returns run stats: model calls, tool calls, token counts and why the loop ended
-    ("done", "length" or "max_turns").
+    ("done", "length", "max_turns", or "no_progress" when the loop guard stopped it).
+    loop_guard (off by default) enables LoopGuard, and adds a "nudges" count to the stats.
     """
     stats = {"steps": 0, "tool_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "ended": "max_turns"}
+    guard = LoopGuard() if loop_guard else None
+    if guard:
+        stats["nudges"] = 0
     for _ in range(MAX_TURNS):
         with tracing.generation(model, messages) as gen:
             response = client.chat.completions.create(
@@ -113,6 +178,10 @@ def respond(model: str, messages: list, root: Path, auto_approve: bool, nav_tool
         if msg.content and msg.content.strip():
             print(f"\n{msg.content}")
 
+        if guard and not entry["content"].strip() and "tool_calls" not in entry:
+            if not guard.nudge(messages, NUDGE_EMPTY, stats):
+                return stats
+            continue
         if choice.finish_reason == "length":
             print("\n[Response hit the token limit and was cut off.]")
             stats["ended"] = "length"
@@ -124,6 +193,10 @@ def respond(model: str, messages: list, root: Path, auto_approve: bool, nav_tool
         for call in msg.tool_calls:
             stats["tool_calls"] += 1
             messages.append(run_tool(root, call, auto_approve, nav_tools=nav_tools))
+        # Checked after every call has its result, so the history stays valid whether the run goes on or ends here.
+        problem = guard.after_tool_calls(msg.tool_calls) if guard else None
+        if problem and not guard.nudge(messages, problem, stats):
+            return stats
 
     print(f"\n[Stopped after {MAX_TURNS} model calls.]")
     return stats

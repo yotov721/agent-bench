@@ -107,3 +107,91 @@ def test_nav_tools_runs_are_saved_to_their_own_results_file():
     assert run_evals.results_path("poolside/laguna-s-2.1:free", nav_tools=True).name == (
         "poolside-laguna-s-2-1-free+nav-tools.json"
     )
+
+
+def run(monkeypatch, root, replies, loop_guard):
+    monkeypatch.setattr(agent, "client", FakeClient(replies))
+    messages = [{"role": "user", "content": "go"}]
+    stats = agent.respond("fake", messages, root, auto_approve=True, loop_guard=loop_guard)
+    nudges = [m["content"] for m in messages[1:] if m["role"] == "user"]
+    return stats, messages, nudges
+
+
+def assert_valid_history(messages):
+    """Every tool call has a result, so the history can be sent to the API again."""
+    for i, m in enumerate(messages):
+        for call in m.get("tool_calls", []):
+            assert any(r.get("tool_call_id") == call["id"] for r in messages[i + 1:])
+
+
+def same_call(times, name="list_dir", arguments='{"path": "."}'):
+    return [reply(tool_calls=[tool_call(name, arguments, id=f"c{i}")]) for i in range(times)]
+
+
+def test_loop_guard_is_off_by_default(root, monkeypatch):
+    stats, _, nudges = run(monkeypatch, root, same_call(8) + [reply("")], loop_guard=False)
+    assert stats["ended"] == "done" and stats["steps"] == 9
+    assert nudges == [] and "nudges" not in stats
+
+
+def test_repeated_tool_call_gets_one_nudge_then_ends_the_run(root, monkeypatch):
+    # The arguments are the same call written differently: key order and spacing must not matter.
+    replies = same_call(3) + same_call(2) + same_call(1, arguments='{ "path" : "." }')
+    stats, messages, nudges = run(monkeypatch, root, replies, loop_guard=True)
+    assert stats["ended"] == "no_progress" and stats["steps"] == 6 and stats["nudges"] == 1
+    assert len(nudges) == 1 and "same tool call" in nudges[0]
+    assert messages[7]["content"] == nudges[0]  # sent right after the third call's result
+    assert_valid_history(messages)
+
+
+def test_model_that_recovers_after_the_nudge_finishes_normally(root, monkeypatch):
+    stats, _, nudges = run(monkeypatch, root, same_call(3) + [reply("Done.")], loop_guard=True)
+    assert stats["ended"] == "done" and stats["nudges"] == 1 and len(nudges) == 1
+
+
+def test_different_calls_are_not_repeats(root, monkeypatch):
+    replies = [
+        reply(tool_calls=[tool_call("list_dir", '{"path": "."}')]),
+        reply(tool_calls=[tool_call("read_file", '{"path": "a.txt"}')]),
+    ] * 3 + [reply("Done.")]
+    stats, _, nudges = run(monkeypatch, root, replies, loop_guard=True)
+    assert stats["ended"] == "done" and nudges == []
+
+
+def test_rewriting_the_same_file_gets_a_nudge_then_ends_the_run(root, monkeypatch):
+    def write(i, path="a.py"):
+        return reply(tool_calls=[tool_call("write_file", json.dumps({"path": path, "content": f"v{i}"}), id=f"w{i}")])
+
+    replies = [write(i, path="a.py" if i % 2 else "./a.py") for i in range(agent.REWRITE_LIMIT)]
+    replies += [write(i) for i in range(agent.REWRITE_LIMIT, 2 * agent.REWRITE_LIMIT)]
+    stats, messages, nudges = run(monkeypatch, root, replies, loop_guard=True)
+    assert len(nudges) == 1 and f"changed a.py {agent.REWRITE_LIMIT} times" in nudges[0]
+    assert stats["ended"] == "no_progress" and stats["steps"] == 2 * agent.REWRITE_LIMIT
+    assert_valid_history(messages)
+
+
+def test_empty_reply_gets_a_continue_nudge_then_ends_the_run(root, monkeypatch):
+    stats, messages, nudges = run(monkeypatch, root, [reply(""), reply("  ")], loop_guard=True)
+    assert stats["ended"] == "no_progress" and stats["steps"] == 2
+    assert nudges == [agent.NUDGE_EMPTY]
+
+
+def test_reply_cut_off_with_nothing_usable_is_nudged_to_continue(root, monkeypatch):
+    cut_off = reply("", tool_calls=[tool_call("list_dir", '{"path": "."}')], finish_reason="length")
+    stats, messages, nudges = run(monkeypatch, root, [cut_off, reply("Done.")], loop_guard=True)
+    assert stats["ended"] == "done" and nudges == [agent.NUDGE_EMPTY]
+    assert_valid_history(messages)
+
+
+def test_loop_guard_reaches_the_agent_from_an_eval_trial(root, monkeypatch):
+    monkeypatch.setattr(agent, "client", FakeClient([reply(""), reply("")]))
+    result = run_evals.run_trial(run_evals.TASKS_DIR / "01_fix_empty_list", "fake", loop_guard=True)
+    assert result["ended"] == "no_progress" and result["nudges"] == 1
+
+
+def test_loop_guard_runs_are_saved_to_their_own_results_file():
+    assert run_evals.results_path("poolside/laguna-s-2.1:free").name == "poolside-laguna-s-2-1-free.json"
+    assert run_evals.results_path("poolside/laguna-s-2.1:free", loop_guard=True).name == (
+        "poolside-laguna-s-2-1-free+loop-guard.json"
+    )
+    assert run_evals.results_path("a/b", nav_tools=True, loop_guard=True).name == "a-b+nav-tools+loop-guard.json"

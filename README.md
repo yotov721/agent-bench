@@ -158,6 +158,9 @@ What this suggests:
   itself. The bugs were in what its check didn't cover: the second input format, the aliased `overrides`.
 - **The two runaway loops** (cohere, tasks 05 and 08) either kept going after the tests passed or chased a failing
   test that was itself wrong. A "stop when the tests pass" line in the system prompt is the obvious next experiment; I haven't tried it.
+  The opt-in `--loop-guard` flag tests another: after the same tool call 3 times in a row, the same file changed 6
+  times, or a reply with neither text nor a tool call, the model gets one corrective message, and the next time
+  the trial ends as `no_progress`. It is off by default, so the results above stay comparable.
 - **One failure is a harness limit:** laguna's task 05 trial ran out of the 8,000-token output budget (`MAX_TOKENS` in
   `agent.py`). Raise it before comparing reasoning models. The 40-call cap (`MAX_TURNS`) only ended runs that were already looping.
 
@@ -181,6 +184,9 @@ uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2
 
 # optional: also offer paged read_file and search (results go to a separate <model>+nav-tools.json)
 uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --nav-tools
+
+# optional experiment: nudge, then stop, a model that loops (results go to a separate <model>+loop-guard.json)
+uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --loop-guard
 
 # lint and unit tests, as CI runs them on Python 3.11 and 3.13
 uv run ruff check . && uv run pytest -q
