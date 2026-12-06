@@ -78,7 +78,7 @@ def validate(tasks: list[Path]) -> bool:
     return ok
 
 
-def run_trial(task: Path, model: str, trial: int = 1) -> dict:
+def run_trial(task: Path, model: str, trial: int = 1, nav_tools: bool = False) -> dict:
     import openai
 
     import agent
@@ -99,7 +99,9 @@ def run_trial(task: Path, model: str, trial: int = 1) -> dict:
         try:
             with tracing.session(**trace_attributes) as session, contextlib.redirect_stdout(io.StringIO()):
                 result["trace_id"] = session.trace_id  # None when tracing is off; links the trial to its Langfuse trace
-                stats = agent.respond(model, [{"role": "user", "content": prompt}], work, auto_approve=True)
+                stats = agent.respond(
+                    model, [{"role": "user", "content": prompt}], work, auto_approve=True, nav_tools=nav_tools
+                )
         except openai.APIError as e:
             result["error"] = f"{type(e).__name__}: {e}"[:300]
         result["seconds"] = round(time.time() - started, 1)
@@ -140,6 +142,15 @@ def check_free_quota(model: str) -> None:
         print("Warning: a single task can use 10+ requests, so this run may stop early. It can be resumed later.")
 
 
+def results_path(model: str, nav_tools: bool = False) -> Path:
+    """Where a model's results go. A run with non-default harness options gets its own file, so resuming never
+    mixes trials run under different settings, and the default file stays comparable with earlier runs."""
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", model).strip("-")
+    if nav_tools:
+        slug += "+nav-tools"
+    return RESULTS_DIR / f"{slug}.json"
+
+
 def summarize(results: list[dict]) -> str:
     """Pass rate counts only trials that ran; API errors are reported separately, not as failures."""
     rows = ["| Task | Passed | API errors | Avg steps | Avg tokens | Avg seconds |", "|---|---|---|---|---|---|"]
@@ -167,6 +178,11 @@ def main() -> None:
     parser.add_argument("--model", help="OpenRouter model id")
     parser.add_argument("--trials", type=int, default=1, help="runs per task (models are flaky, use 3+)")
     parser.add_argument("--tasks", nargs="*", help="only these tasks: a number (1 or 01) or part of a name")
+    parser.add_argument(
+        "--nav-tools", action="store_true",
+        help="also offer a paged read_file and a search tool (off by default, so every model sees the same tool "
+             "definitions as the published results; saved to a separate results file)",
+    )
     args = parser.parse_args()
 
     tasks = task_dirs(args.tasks)
@@ -181,11 +197,11 @@ def main() -> None:
     check_free_quota(args.model)
 
     RESULTS_DIR.mkdir(exist_ok=True)
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", args.model).strip("-")
-    out = RESULTS_DIR / f"{slug}.json"
+    out = results_path(args.model, nav_tools=args.nav_tools)
+    options = {"nav_tools": True} if args.nav_tools else {}
 
     def save() -> None:
-        out.write_text(json.dumps({"model": args.model, "trials": args.trials, "results": results}, indent=2))
+        out.write_text(json.dumps({"model": args.model, "trials": args.trials, **options, "results": results}, indent=2))
 
     # Resume: keep trials that actually ran (pass or fail); redo the ones that hit API errors.
     results = []
@@ -201,7 +217,7 @@ def main() -> None:
             if (task.name, trial) in done:
                 continue
             for attempt in range(1, RATE_LIMIT_RETRIES + 2):
-                r = run_trial(task, args.model, trial)
+                r = run_trial(task, args.model, trial, nav_tools=args.nav_tools)
                 err = r["error"] or ""
                 if DAILY_LIMIT_MARKER in err or not err.startswith("RateLimitError") or attempt > RATE_LIMIT_RETRIES:
                     break

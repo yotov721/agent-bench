@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent / ".env")  # before tracing/client setup, which read env vars
 
 import tracing  # noqa: E402
-from tools import NEEDS_APPROVAL, TOOLS, ToolError, describe_call, execute  # noqa: E402
+from tools import NEEDS_APPROVAL, ToolError, describe_call, execute, tool_definitions  # noqa: E402
 
 DEFAULT_MODEL = "poolside/laguna-s-2.1:free"
 BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
@@ -23,14 +23,20 @@ SYSTEM_PROMPT = """You are a coding assistant working inside a project directory
 Use the tools to explore the code before changing it, make focused edits, and run commands (tests, linters) to check your work.
 File paths are relative to the project root. Be concise when reporting what you did."""
 
-# Same tool definitions as tools.py, in the OpenAI function-calling format.
-OPENAI_TOOLS = [
-    {
-        "type": "function",
-        "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]},
-    }
-    for t in TOOLS
-]
+
+def openai_tools(nav_tools: bool = False) -> list[dict]:
+    """The tool definitions from tools.py, in the OpenAI function-calling format."""
+    return [
+        {
+            "type": "function",
+            "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]},
+        }
+        for t in tool_definitions(nav_tools)
+    ]
+
+
+OPENAI_TOOLS = openai_tools()  # the default set, sent with every request
+NAV_OPENAI_TOOLS = openai_tools(nav_tools=True)  # with the opt-in paged read_file and search
 
 client = openai.OpenAI(base_url=BASE_URL, api_key=os.environ.get("OPENROUTER_API_KEY", "missing"))
 
@@ -42,7 +48,7 @@ def approve(name: str, args: dict, auto_approve: bool) -> bool:
     return answer in ("y", "yes")
 
 
-def run_tool(root: Path, call, auto_approve: bool) -> dict:
+def run_tool(root: Path, call, auto_approve: bool, nav_tools: bool = False) -> dict:
     """Execute one tool call and build the matching tool message."""
     name = call.function.name
     is_error = False
@@ -60,7 +66,7 @@ def run_tool(root: Path, call, auto_approve: bool) -> dict:
             else:
                 print(f"  -> {describe_call(name, args)}")
                 try:
-                    content = execute(root, name, args)
+                    content = execute(root, name, args, nav_tools=nav_tools)
                 except (ToolError, OSError) as e:
                     content, is_error = f"Error: {e}", True
                 except Exception as e:  # a bad call from the model must never crash the loop
@@ -69,8 +75,9 @@ def run_tool(root: Path, call, auto_approve: bool) -> dict:
     return {"role": "tool", "tool_call_id": call.id, "content": content}
 
 
-def respond(model: str, messages: list, root: Path, auto_approve: bool) -> dict:
+def respond(model: str, messages: list, root: Path, auto_approve: bool, nav_tools: bool = False) -> dict:
     """Run the agent loop for the latest user message, appending to `messages` in place.
+    nav_tools (off by default) also offers the paged read_file and the search tool.
 
     Returns run stats: model calls, tool calls, token counts and why the loop ended
     ("done", "length" or "max_turns").
@@ -81,7 +88,7 @@ def respond(model: str, messages: list, root: Path, auto_approve: bool) -> dict:
             response = client.chat.completions.create(
                 model=model,
                 max_tokens=MAX_TOKENS,
-                tools=OPENAI_TOOLS,
+                tools=NAV_OPENAI_TOOLS if nav_tools else OPENAI_TOOLS,
                 messages=[{"role": "system", "content": SYSTEM_PROMPT}, *messages],
             )
             choice = response.choices[0]
@@ -116,7 +123,7 @@ def respond(model: str, messages: list, root: Path, auto_approve: bool) -> dict:
 
         for call in msg.tool_calls:
             stats["tool_calls"] += 1
-            messages.append(run_tool(root, call, auto_approve))
+            messages.append(run_tool(root, call, auto_approve, nav_tools=nav_tools))
 
     print(f"\n[Stopped after {MAX_TURNS} model calls.]")
     return stats
@@ -129,6 +136,7 @@ def main() -> None:
         "--model", default=os.environ.get("LLM_MODEL", DEFAULT_MODEL), help=f"Model id (default: {DEFAULT_MODEL})"
     )
     parser.add_argument("--yes", action="store_true", help="Run edits and shell commands without asking")
+    parser.add_argument("--nav-tools", action="store_true", help="Also offer paged read_file and a search tool")
     args = parser.parse_args()
 
     if not os.environ.get("OPENROUTER_API_KEY"):
@@ -155,7 +163,7 @@ def main() -> None:
             turn_start = len(messages)
             messages.append({"role": "user", "content": user_input})
             try:
-                respond(args.model, messages, root, args.yes)
+                respond(args.model, messages, root, args.yes, nav_tools=args.nav_tools)
             except openai.APIError as e:
                 print(f"\n[API error: {e}]")
                 del messages[turn_start:]  # drop the failed turn so history stays valid

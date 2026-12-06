@@ -151,10 +151,12 @@ def test_only_state_changing_tools_need_approval():
     assert NEEDS_APPROVAL == {"write_file", "edit_file", "run_shell"}
 
 
-def test_every_tool_definition_is_wellformed_and_dispatchable(root):
-    names = [t["name"] for t in TOOLS]
+@pytest.mark.parametrize("nav_tools", [False, True])
+def test_every_tool_definition_is_wellformed_and_dispatchable(root, nav_tools):
+    definitions = tools.tool_definitions(nav_tools)
+    names = [t["name"] for t in definitions]
     assert len(names) == len(set(names))
-    for tool in TOOLS:
+    for tool in definitions:
         # agent.py sends only name, description and input_schema, so any other key would silently never reach the API.
         assert set(tool) == {"name", "description", "input_schema"}
         schema = tool["input_schema"]
@@ -163,7 +165,7 @@ def test_every_tool_definition_is_wellformed_and_dispatchable(root):
         assert set(schema["required"]) <= set(schema["properties"])
         # The name must be handled by execute(): any error other than "Unknown tool" is fine here.
         try:
-            execute(root, tool["name"], {k: "" for k in schema["properties"]})
+            execute(root, tool["name"], {k: "" for k in schema["properties"]}, nav_tools=nav_tools)
         except ToolError as e:
             assert "Unknown tool" not in str(e)
         except (OSError, KeyError):
@@ -225,3 +227,145 @@ def test_shell_leaves_no_background_processes(root):
     out = execute(root, "run_shell", {"command": "sleep 30 > /dev/null 2>&1 & echo $! > bg.pid"})
     assert out.startswith("exit code: 0")
     assert _wait_until_gone(int((root / "bg.pid").read_text()))
+
+
+def nav(root, name, args):
+    return execute(root, name, args, nav_tools=True)
+
+
+def numbered_file(root, count, name="long.txt"):
+    (root / name).write_text("".join(f"line {i}\n" for i in range(1, count + 1)))
+
+
+def test_read_without_offset_or_limit_is_unchanged(root):
+    numbered_file(root, 3)
+    assert nav(root, "read_file", {"path": "long.txt"}) == "line 1\nline 2\nline 3\n"
+
+
+def test_without_nav_tools_read_file_and_search_behave_as_before(root):
+    numbered_file(root, 3)
+    assert execute(root, "read_file", {"path": "long.txt", "offset": 2, "limit": 1}) == "line 1\nline 2\nline 3\n"
+    (root / "big.txt").write_text("x" * (MAX_OUTPUT_CHARS + 500))
+    assert execute(root, "read_file", {"path": "big.txt"}).endswith("\n... [truncated 500 chars]")
+    with pytest.raises(ToolError, match="Unknown tool 'search'"):
+        execute(root, "search", {"pattern": "line"})
+
+
+def test_nav_tools_replace_read_file_and_add_search():
+    names = [t["name"] for t in tools.tool_definitions(nav_tools=True)]
+    assert names == ["list_dir", "read_file", "search", "write_file", "edit_file", "run_shell"]
+    assert tools.tool_definitions() is TOOLS
+    assert tools.PAGED_READ_FILE in tools.tool_definitions(nav_tools=True)
+
+
+def test_read_truncation_says_how_to_read_the_rest(root):
+    (root / "big.txt").write_text("x" * (MAX_OUTPUT_CHARS + 10))
+    assert nav(root, "read_file", {"path": "big.txt"}).endswith("read the rest with offset and limit]")
+
+
+def test_read_a_page_with_line_numbers(root):
+    numbered_file(root, 10)
+    out = nav(root, "read_file", {"path": "long.txt", "offset": 4, "limit": 2})
+    assert out.splitlines() == ["     4\tline 4", "     5\tline 5", "... [lines 4-5 of 10; continue with offset=6]"]
+
+
+def test_read_from_offset_to_the_end(root):
+    numbered_file(root, 5)
+    out = nav(root, "read_file", {"path": "long.txt", "offset": "4"})  # a number sent as a string is accepted
+    assert out.splitlines() == ["     4\tline 4", "     5\tline 5"]
+
+
+def test_read_with_only_a_limit_starts_at_line_one(root):
+    numbered_file(root, 5)
+    assert nav(root, "read_file", {"path": "long.txt", "limit": 1}).splitlines()[0] == "     1\tline 1"
+
+
+def test_paged_read_stops_at_a_line_boundary_within_the_output_cap(root):
+    (root / "wide.txt").write_text(("y" * 1000 + "\n") * 100)
+    out = nav(root, "read_file", {"path": "wide.txt", "offset": 1})
+    assert len(out) <= MAX_OUTPUT_CHARS + 100
+    *lines, footer = out.splitlines()
+    assert all(line.endswith("y" * 1000) for line in lines)
+    assert footer == f"... [lines 1-{len(lines)} of 100; continue with offset={len(lines) + 1}]"
+
+
+@pytest.mark.parametrize("args", [{"offset": 0}, {"limit": -1}, {"offset": 2.5}, {"limit": "ten"}, {"offset": True}])
+def test_read_rejects_bad_offset_or_limit(root, args):
+    numbered_file(root, 3)
+    with pytest.raises(ToolError, match="whole number"):
+        nav(root, "read_file", {"path": "long.txt", **args})
+
+
+def test_read_offset_past_the_end_errors(root):
+    numbered_file(root, 3)
+    with pytest.raises(ToolError, match="past the end"):
+        nav(root, "read_file", {"path": "long.txt", "offset": 4})
+    (root / "empty.txt").write_text("")
+    assert nav(root, "read_file", {"path": "empty.txt", "offset": 1}) == "(empty file)"
+
+
+def test_search_returns_path_line_and_text(root):
+    (root / "pkg").mkdir()
+    (root / "pkg" / "a.py").write_text("import os\n\ndef total(xs):\n    return sum(xs)\n")
+    (root / "b.txt").write_text("total: 3\n")
+    assert nav(root, "search", {"pattern": r"total\b"}).splitlines() == [
+        "b.txt:1: total: 3",
+        "pkg/a.py:3: def total(xs):",
+    ]
+
+
+def test_search_filters_by_path_and_glob(root):
+    (root / "pkg").mkdir()
+    (root / "pkg" / "a.py").write_text("needle\n")
+    (root / "pkg" / "a.txt").write_text("needle\n")
+    (root / "c.py").write_text("needle\n")
+    assert nav(root, "search", {"pattern": "needle", "path": "pkg", "glob": "*.py"}) == "pkg/a.py:1: needle"
+    assert nav(root, "search", {"pattern": "needle", "path": "c.py"}) == "c.py:1: needle"
+
+
+def test_search_ignore_case_and_no_matches(root):
+    (root / "a.py").write_text("Hello\n")
+    assert nav(root, "search", {"pattern": "(?i)hello"}) == "a.py:1: Hello"
+    assert nav(root, "search", {"pattern": "hello"}) == "No matches."
+
+
+def test_search_skips_binary_files_and_tool_folders(root):
+    (root / "b.bin").write_bytes(b"\xff\xfeneedle")
+    (root / "z.dat").write_bytes(b"needle\x00")
+    (root / "__pycache__").mkdir()
+    (root / "__pycache__" / "a.py").write_text("needle\n")
+    (root / "ok.py").write_text("needle\n")
+    assert nav(root, "search", {"pattern": "needle"}) == "ok.py:1: needle"
+
+
+def test_search_caps_the_number_of_matches(root):
+    (root / "many.txt").write_text("hit\n" * (tools.MAX_SEARCH_MATCHES + 5))
+    out = nav(root, "search", {"pattern": "hit"}).splitlines()
+    assert len(out) == tools.MAX_SEARCH_MATCHES + 1
+    assert out[-1] == "... [5 more matches; narrow the pattern, path or glob]"
+
+
+def test_search_bad_pattern_and_missing_path_error(root):
+    with pytest.raises(ToolError, match="Invalid regular expression"):
+        nav(root, "search", {"pattern": "("})
+    with pytest.raises(ToolError, match="does not exist"):
+        nav(root, "search", {"pattern": "x", "path": "nope"})
+
+
+@pytest.mark.parametrize("path", ["..", "../outside.txt", "/etc"])
+def test_search_is_confined_to_the_workspace(root, path):
+    with pytest.raises(ToolError, match="outside the workspace"):
+        nav(root, "search", {"pattern": "x", "path": path})
+
+
+def test_search_does_not_follow_symlinks_out_of_the_workspace(root, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside").resolve()
+    (outside / "secret.txt").write_text("needle\n")
+    (root / "linkdir").symlink_to(outside)
+    (root / "linkfile.txt").symlink_to(outside / "secret.txt")
+    assert nav(root, "search", {"pattern": "needle"}) == "No matches."
+
+
+def test_search_needs_no_approval():
+    assert "search" not in NEEDS_APPROVAL
+    assert describe_call("search", {"pattern": "def f", "path": "src"}) == "search: 'def f' in src"

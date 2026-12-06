@@ -1,6 +1,8 @@
 """Tools the coding agent can call. All file paths are confined to the workspace root."""
 
+import fnmatch
 import os
+import re
 import signal
 import subprocess
 import tempfile
@@ -8,6 +10,12 @@ from pathlib import Path
 
 MAX_OUTPUT_CHARS = 20_000
 SHELL_TIMEOUT = 120  # seconds
+MAX_SEARCH_MATCHES = 200
+MAX_SEARCH_LINE_CHARS = 300
+MAX_SEARCH_FILE_BYTES = 1_000_000
+# Tool, cache and environment folders that search skips; they are noise, not the project's code.
+SEARCH_SKIP_DIRS = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache", ".ruff_cache",
+                    ".mypy_cache", ".tox"}
 
 # Credentials loaded from .env; kept out of run_shell so the model can't read (and send on) the keys.
 SECRET_ENV_VARS = {"OPENROUTER_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"}
@@ -73,6 +81,55 @@ TOOLS = [
     },
 ]
 
+# Opt-in navigation tools (--nav-tools): read_file that can page through a long file, and a search tool.
+# They are off by default, so the default tool definitions, which every request carries, stay those of the
+# published results.
+PAGED_READ_FILE = {
+    "name": "read_file",
+    "description": (
+        "Read a text file and return its contents. For a long file, pass offset and/or limit to read one page: "
+        "the lines come back numbered, with the offset to continue from."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string"},
+            "offset": {"type": "integer", "description": "First line to read, counting from 1 (default 1)."},
+            "limit": {"type": "integer", "description": "Maximum number of lines to read (default: to the end)."},
+        },
+        "required": ["path"],
+        "additionalProperties": False,
+    },
+}
+SEARCH_TOOL = {
+    "name": "search",
+    "description": (
+        "Search file contents for a regular expression (Python syntax; start it with (?i) to ignore case). "
+        "Returns matching lines as path:line: text. Read-only."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": "Regular expression to look for in each line."},
+            "path": {"type": "string", "description": "File or directory to search (default '.', the root)."},
+            "glob": {"type": "string", "description": "Only search files whose name matches, e.g. '*.py'."},
+        },
+        "required": ["pattern"],
+        "additionalProperties": False,
+    },
+}
+
+
+def tool_definitions(nav_tools: bool = False) -> list[dict]:
+    """The tools offered to the model: TOOLS, or with nav_tools the paged read_file plus search."""
+    if not nav_tools:
+        return TOOLS
+    tools = []
+    for tool in TOOLS:
+        tools += [PAGED_READ_FILE, SEARCH_TOOL] if tool["name"] == "read_file" else [tool]
+    return tools
+
+
 # Tools that change state and need user approval before running.
 NEEDS_APPROVAL = {"write_file", "edit_file", "run_shell"}
 
@@ -94,8 +151,92 @@ def _truncate(text: str) -> str:
     return text[:MAX_OUTPUT_CHARS] + f"\n... [truncated {len(text) - MAX_OUTPUT_CHARS} chars]"
 
 
+def _whole_number(args: dict, key: str) -> int | None:
+    """An optional positive integer argument. Models sometimes send numbers as strings, so "10" is accepted too."""
+    value = args.get(key)
+    if value is None:
+        return None
+    number = None
+    if not isinstance(value, bool):
+        try:
+            if float(value) == int(value):  # int() alone would turn 2.5 into 2
+                number = int(value)
+        except (TypeError, ValueError):
+            pass
+    if number is None or number < 1:
+        raise ToolError(f"{key} must be a whole number of at least 1.")
+    return number
+
+
+def _page(text: str, path: str, offset: int | None, limit: int | None) -> str:
+    """Lines offset..offset+limit-1 of text, numbered, cut at a line boundary to fit MAX_OUTPUT_CHARS."""
+    lines = text.splitlines()
+    first = offset or 1
+    if first > max(len(lines), 1):
+        raise ToolError(f"offset {first} is past the end of '{path}' ({len(lines)} lines).")
+    wanted = lines[first - 1:] if limit is None else lines[first - 1:first - 1 + limit]
+    out, size = [], 0
+    for number, line in enumerate(wanted, start=first):
+        numbered = f"{number:>6}\t{line}"
+        if out and size + len(numbered) + 1 > MAX_OUTPUT_CHARS:
+            break
+        out.append(numbered[:MAX_OUTPUT_CHARS])  # a single line longer than the cap is cut
+        size += len(numbered) + 1
+    last = first + len(out) - 1
+    if last < len(lines):
+        out.append(f"... [lines {first}-{last} of {len(lines)}; continue with offset={last + 1}]")
+    return "\n".join(out) if out else "(empty file)"
+
+
+def _search(root: Path, args: dict) -> str:
+    try:
+        regex = re.compile(args["pattern"])
+    except re.error as e:
+        raise ToolError(f"Invalid regular expression: {e}.")
+    path = args.get("path") or "."
+    base = _resolve(root, path)
+    if base.is_file():
+        files = [base]
+    elif base.is_dir():
+        files = []
+        for folder, dirs, names in os.walk(base):  # does not follow symlinked directories
+            dirs[:] = sorted(d for d in dirs if d not in SEARCH_SKIP_DIRS)
+            files += [Path(folder) / n for n in sorted(names)]
+    else:
+        raise ToolError(f"'{path}' does not exist.")
+
+    glob = args.get("glob")
+    matches = []
+    for file in files:
+        if glob and not fnmatch.fnmatch(file.name, glob):
+            continue
+        real = file.resolve()
+        if real != root and root not in real.parents:
+            continue  # a symlink to something outside the workspace
+        try:
+            if real.stat().st_size > MAX_SEARCH_FILE_BYTES:
+                continue
+            text = real.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue  # unreadable or binary
+        if "\x00" in text:
+            continue
+        rel = file.relative_to(root).as_posix()
+        for number, line in enumerate(text.splitlines(), start=1):
+            if regex.search(line):
+                matches.append(f"{rel}:{number}: {line[:MAX_SEARCH_LINE_CHARS]}")
+    if not matches:
+        return "No matches."
+    shown = matches[:MAX_SEARCH_MATCHES]
+    if len(matches) > len(shown):
+        shown.append(f"... [{len(matches) - len(shown)} more matches; narrow the pattern, path or glob]")
+    return _truncate("\n".join(shown))
+
+
 def describe_call(name: str, args: dict) -> str:
     """Human-readable summary used for approval prompts and logs."""
+    if name == "search":
+        return f"search: {args.get('pattern', '')!r} in {args.get('path') or '.'}"
     if name == "run_shell":
         return f"run_shell: {args.get('command', '')}"
     if name == "write_file":
@@ -103,8 +244,11 @@ def describe_call(name: str, args: dict) -> str:
     return f"{name}: {args.get('path', '')}"
 
 
-def execute(root: Path, name: str, args: dict) -> str:
-    """Run a tool and return its text result. Raises ToolError on expected failures."""
+def execute(root: Path, name: str, args: dict, nav_tools: bool = False) -> str:
+    """Run a tool and return its text result. Raises ToolError on expected failures.
+
+    Without nav_tools, only TOOLS exist, and they behave as they always have: read_file ignores offset and limit.
+    """
     if name == "list_dir":
         target = _resolve(root, args["path"])
         if not target.is_dir():
@@ -117,9 +261,21 @@ def execute(root: Path, name: str, args: dict) -> str:
         if not target.is_file():
             raise ToolError(f"'{args['path']}' is not a file.")
         try:
-            return _truncate(target.read_text())
+            text = target.read_text()
         except UnicodeDecodeError:
             raise ToolError(f"'{args['path']}' is not a text file.")
+        if not nav_tools:
+            return _truncate(text)
+        offset, limit = _whole_number(args, "offset"), _whole_number(args, "limit")
+        if offset is None and limit is None:
+            if len(text) > MAX_OUTPUT_CHARS:
+                hidden = len(text) - MAX_OUTPUT_CHARS
+                return text[:MAX_OUTPUT_CHARS] + f"\n... [truncated {hidden} chars; read the rest with offset and limit]"
+            return text
+        return _page(text, args["path"], offset, limit)
+
+    if name == "search" and nav_tools:
+        return _search(root, args)
 
     if name == "write_file":
         target = _resolve(root, args["path"])

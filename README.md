@@ -11,7 +11,7 @@ test, and reports pass rate, steps, tokens and time per model. It is set up to c
 
 ```
 agent.py          the agent loop: model call -> tool calls -> results -> repeat
-tools.py          list_dir, read_file, write_file, edit_file, run_shell (confined to the project folder)
+tools.py          list_dir, read_file, write_file, edit_file, run_shell, and opt-in search (confined to the project folder)
 tracing.py        optional Langfuse tracing; does nothing unless the Langfuse keys are set
 evals/
   run_evals.py    runs every task against a model and grades the result
@@ -39,6 +39,18 @@ flowchart LR
 The loop sends the conversation and the tool definitions to the model. If the model replies with tool calls, the
 loop runs them, appends the results and asks again, until the model answers without a tool call (or hits the
 40-call cap). Tool results that are errors go back to the model as text, so it can recover.
+
+| Tool | What it does | Asks first |
+|---|---|---|
+| `list_dir` | Lists a directory | no |
+| `read_file` | Reads a text file. With `--nav-tools`, `offset`/`limit` return one page of numbered lines and where to continue | no |
+| `search` | Only with `--nav-tools`: finds a regular expression in file contents and returns `path:line: text` | no |
+| `write_file` | Creates or overwrites a file | yes |
+| `edit_file` | Replaces one exact, unique string in a file | yes |
+| `run_shell` | Runs a shell command in the project folder | yes |
+
+The navigation tools (`--nav-tools`, on both `agent-bench` and `agent-bench-eval`) are off by default: the tool
+definitions go with every request, so a default run sends exactly the ones the published results used.
 
 ### The benchmark
 
@@ -166,6 +178,9 @@ uv run agent-bench-eval --validate
 
 # evaluate a model: 2 trials per task, results in evals/results/
 uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2
+
+# optional: also offer paged read_file and search (results go to a separate <model>+nav-tools.json)
+uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --nav-tools
 
 # lint and unit tests, as CI runs them on Python 3.11 and 3.13
 uv run ruff check . && uv run pytest -q
