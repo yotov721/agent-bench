@@ -3,3 +3,5 @@ __pycache__/
 .env
 *.pyc
 evals/results/old/
+*.egg-info/
+build/

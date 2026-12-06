@@ -11,8 +11,8 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parent / ".env")  # before tracing/client setup, which read env vars
 
-import tracing
-from tools import NEEDS_APPROVAL, TOOLS, ToolError, describe_call, execute
+import tracing  # noqa: E402
+from tools import NEEDS_APPROVAL, TOOLS, ToolError, describe_call, execute  # noqa: E402
 
 DEFAULT_MODEL = "poolside/laguna-s-2.1:free"
 BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")

@@ -1,8 +1,8 @@
 """Run the coding agent on each task in evals/tasks and grade it with the task's hidden check.
 
-Usage:
-  python evals/run_evals.py --validate                 # sanity-check the tasks themselves
-  python evals/run_evals.py --model <id> [--trials 3]  # evaluate a model
+Usage (after `uv sync` or `pip install -e .`; `python evals/run_evals.py` works the same):
+  agent-bench-eval --validate                 # sanity-check the tasks themselves
+  agent-bench-eval --model <id> [--trials 3]  # evaluate a model
 """
 
 import argparse
@@ -18,7 +18,6 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 TASKS_DIR = ROOT / "evals" / "tasks"
 RESULTS_DIR = ROOT / "evals" / "results"
@@ -137,7 +136,10 @@ def summarize(results: list[dict]) -> str:
         rs = [r for r in results if r["task"] == name]
         ran = [r for r in rs if not r["error"]]
         n = len(ran) or 1
-        avg = lambda key: sum(r.get(key, 0) for r in ran) / n
+
+        def avg(key: str) -> float:
+            return sum(r.get(key, 0) for r in ran) / n
+
         tokens = avg("prompt_tokens") + avg("completion_tokens")
         rows.append(
             f"| {name} | {sum(r['passed'] for r in ran)}/{len(ran)} | {len(rs) - len(ran)} "

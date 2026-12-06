@@ -1,7 +1,4 @@
-import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import tracing
 
@@ -24,5 +21,5 @@ def test_disabled_session_has_no_trace_id_and_accepts_updates(monkeypatch):
 def test_placeholder_keys_from_env_example_are_not_set():
     # A copied .env.example must not switch tracing on with invalid keys.
     env_example = (Path(__file__).resolve().parent.parent / ".env.example").read_text()
-    active = [l for l in env_example.splitlines() if l.startswith("LANGFUSE_")]
+    active = [line for line in env_example.splitlines() if line.startswith("LANGFUSE_")]
     assert active == []

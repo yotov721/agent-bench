@@ -74,7 +74,7 @@ then runs `check.py` in that folder. It passes only if the check exits 0 after i
 
 ## Keeping the benchmark honest
 
-- **Every task is validated.** `python evals/run_evals.py --validate` checks that each task fails before any
+- **Every task is validated.** `agent-bench-eval --validate` checks that each task fails before any
   changes and passes with its reference solution, so a broken grader can't skew the results.
 - **Hidden graders.** `check.py` lives outside the agent's working folder.
 - **No credit for API trouble.** Rate-limit and API errors are retried and reported in their own column. They are
@@ -151,22 +151,28 @@ What this suggests:
 
 ## Quick start
 
-Requires Python 3.10+ and a free [OpenRouter key](https://openrouter.ai/keys).
+Requires Python 3.11+ and a free [OpenRouter key](https://openrouter.ai/keys). Exact dependency versions are
+locked in `uv.lock`, so with [uv](https://docs.astral.sh/uv/) a run uses the same SDK versions as the published results:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+uv sync --extra dev         # creates .venv with the locked versions, the agent-bench commands and the dev tools
 cp .env.example .env        # then fill in OPENROUTER_API_KEY
 
 # chat with the agent in a project folder (it asks before writing files or running commands)
-.venv/bin/python agent.py --root /path/to/project
+uv run agent-bench --root /path/to/project
 
 # check the benchmark tasks themselves (no model calls)
-.venv/bin/python evals/run_evals.py --validate
+uv run agent-bench-eval --validate
 
 # evaluate a model: 2 trials per task, results in evals/results/
-.venv/bin/python evals/run_evals.py --model poolside/laguna-s-2.1:free --trials 2
+uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2
+
+# lint and unit tests, as CI runs them on Python 3.11 and 3.13
+uv run ruff check . && uv run pytest -q
 ```
+
+Without uv, `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"` installs the same commands into
+`.venv/bin/`, but with the newest versions allowed by `pyproject.toml` rather than the locked ones.
 
 Free model availability changes often. To see which tool-calling models are free right now:
 

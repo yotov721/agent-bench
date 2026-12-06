@@ -1,14 +1,9 @@
-import sys
-from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "evals"))
-
 import agent
+from evals import run_evals
 
 
 def tool_call(name, arguments, id="c1"):
@@ -59,8 +54,6 @@ def test_malformed_tool_call_is_returned_as_an_error(root, monkeypatch, name, ar
 
 
 def test_malformed_tool_call_does_not_abort_an_eval_trial(root, monkeypatch):
-    import run_evals
-
     fake = FakeClient([reply(tool_calls=[tool_call("run_shell", '{"cmd": "ls"}')]), reply("I give up.")])
     monkeypatch.setattr(agent, "client", fake)
     result = run_evals.run_trial(run_evals.TASKS_DIR / "01_fix_empty_list", "fake")
