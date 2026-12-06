@@ -141,7 +141,7 @@ def main() -> None:
     print("Type a task, or 'exit' to quit.\n")
 
     messages: list = []
-    with tracing.session():
+    with tracing.session(tags=[args.model], metadata={"model": args.model}):
         while True:
             try:
                 user_input = input("> ").strip()

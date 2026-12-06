@@ -1,7 +1,12 @@
+import json
 import shutil
 
+import httpx
+import openai
 import pytest
+from fake_llm import FakeClient, reply, tool_call
 
+import agent
 from evals import run_evals
 
 ROOT = run_evals.ROOT
@@ -74,3 +79,31 @@ def test_grader_output_has_no_local_paths(tmp_path):
 def test_graders_leave_no_resource_warnings(tmp_path, task):
     _, detail = run_evals.grade(TASKS / task, workdir(tmp_path, task))
     assert "ResourceWarning" not in detail
+
+
+def solve_task_01():
+    """Scripted replies that write task 01's reference solution, then finish."""
+    solution = (TASKS / "01_fix_empty_list" / "solution" / "stats.py").read_text()
+    arguments = json.dumps({"path": "stats.py", "content": solution})
+    return [reply(tool_calls=[tool_call("write_file", arguments)]), reply("Fixed.")]
+
+
+@pytest.mark.parametrize("solved", [True, False])
+def test_trial_is_tagged_and_scored_in_langfuse(langfuse, monkeypatch, solved):
+    monkeypatch.setattr(agent, "client", FakeClient(solve_task_01() if solved else [reply("Nothing to do.")]))
+    result = run_evals.run_trial(TASKS / "01_fix_empty_list", "vendor/model:free", trial=2)
+    assert result["passed"] is solved and result["trace_id"] == "trace-1"
+    [attributes] = langfuse.attributes
+    assert attributes["trace_name"] == "01_fix_empty_list"
+    assert attributes["tags"] == ["vendor/model:free", "01_fix_empty_list"]
+    assert attributes["metadata"] == {"task": "01_fix_empty_list", "model": "vendor/model:free", "trial": "2"}
+    scores = {s["name"]: (s["value"], s["data_type"], s["trace_id"]) for s in langfuse.scores}
+    assert scores == {"passed": (int(solved), "BOOLEAN", "trace-1"), "ended": ("done", "CATEGORICAL", "trace-1")}
+
+
+def test_trial_with_an_api_error_is_not_scored_as_a_failure(langfuse, monkeypatch):
+    error = openai.APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
+    monkeypatch.setattr(agent, "client", FakeClient([error]))
+    result = run_evals.run_trial(TASKS / "01_fix_empty_list", "m")
+    assert result["error"].startswith("APIConnectionError")
+    assert [(s["name"], s["value"]) for s in langfuse.scores] == [("ended", "api_error")]

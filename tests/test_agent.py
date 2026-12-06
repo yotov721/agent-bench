@@ -1,32 +1,8 @@
-from types import SimpleNamespace as NS
-
 import pytest
+from fake_llm import FakeClient, reply, tool_call
 
 import agent
 from evals import run_evals
-
-
-def tool_call(name, arguments, id="c1"):
-    return NS(id=id, type="function", function=NS(name=name, arguments=arguments))
-
-
-def reply(content="", tool_calls=None, finish_reason=None):
-    finish_reason = finish_reason or ("tool_calls" if tool_calls else "stop")
-    message = NS(content=content, tool_calls=tool_calls, model_dump=lambda **kw: {"content": content})
-    return NS(choices=[NS(message=message, finish_reason=finish_reason)], usage=None)
-
-
-class FakeClient:
-    """Replays a scripted list of replies in place of the OpenAI client."""
-
-    def __init__(self, replies):
-        self.replies = list(replies)
-        self.requests = []
-        self.chat = NS(completions=NS(create=self.create))
-
-    def create(self, **kwargs):
-        self.requests.append(kwargs)
-        return self.replies.pop(0)
 
 
 @pytest.fixture

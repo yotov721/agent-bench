@@ -187,6 +187,11 @@ Uncomment and fill in `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE
 one trace, with every model call (messages, tokens) and tool call (arguments, output, errors) nested inside it.
 Without those variables, tracing is switched off.
 
+Benchmark trials are easy to find: each trace is named after its task, tagged with the model and the task, and
+carries `task`, `model` and `trial` metadata. After grading, the runner posts a boolean `passed` score and a
+categorical `ended` score (`done`, `length`, `max_turns`, or `api_error` for a trial that was never graded), so
+"failed trials of model X on task Y" is a filter in Langfuse.
+
 ![Langfuse tracing view of the benchmark runs: model calls (messages.create) and tool calls (run_shell, read_file, edit_file, write_file) under agent-session roots](docs/langfuse-traces.png)
 
 The failure analysis above was done from these traces.

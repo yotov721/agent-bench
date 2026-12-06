@@ -57,17 +57,28 @@ class _Observation:
 
 
 @contextmanager
-def session():
-    """Root observation for one interactive session; groups every turn under a single session id."""
+def session(trace_name: str | None = None, tags: list[str] | None = None, metadata: dict[str, str] | None = None):
+    """Root observation for one session; groups every turn under a single session id.
+
+    trace_name, tags and metadata are set on the trace, so runs can be filtered in Langfuse (by task, model, trial).
+    """
     if not enabled():
         yield _NoopObservation()
         return
     from langfuse import propagate_attributes
 
+    attributes = {"trace_name": trace_name, "tags": tags, "metadata": metadata}
     session_id = uuid.uuid4().hex
-    with propagate_attributes(session_id=session_id):
+    with propagate_attributes(session_id=session_id, **{k: v for k, v in attributes.items() if v}):
         with _client().start_as_current_observation(name="agent-session", as_type="agent") as root:
             yield _Observation(root)
+
+
+def score(trace_id: str | None, name: str, value: float | str, data_type: str, comment: str | None = None) -> None:
+    """Attach a score (NUMERIC, BOOLEAN or CATEGORICAL) to a trace. Does nothing when tracing is off."""
+    if not enabled() or not trace_id:
+        return
+    _client().create_score(trace_id=trace_id, name=name, value=value, data_type=data_type, comment=comment)
 
 
 @contextmanager

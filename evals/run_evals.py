@@ -78,7 +78,7 @@ def validate(tasks: list[Path]) -> bool:
     return ok
 
 
-def run_trial(task: Path, model: str) -> dict:
+def run_trial(task: Path, model: str, trial: int = 1) -> dict:
     import openai
 
     import agent
@@ -91,8 +91,13 @@ def run_trial(task: Path, model: str) -> dict:
         shutil.copytree(task / "project", work)
         started = time.time()
         stats = {}
+        trace_attributes = {
+            "trace_name": task.name,
+            "tags": [model, task.name],
+            "metadata": {"task": task.name, "model": model, "trial": str(trial)},
+        }
         try:
-            with tracing.session() as session, contextlib.redirect_stdout(io.StringIO()):
+            with tracing.session(**trace_attributes) as session, contextlib.redirect_stdout(io.StringIO()):
                 result["trace_id"] = session.trace_id  # None when tracing is off; links the trial to its Langfuse trace
                 stats = agent.respond(model, [{"role": "user", "content": prompt}], work, auto_approve=True)
         except openai.APIError as e:
@@ -101,6 +106,12 @@ def run_trial(task: Path, model: str) -> dict:
         result.update(stats)
         if result["error"] is None:
             result["passed"], result["check_output"] = grade(task, work)
+    # Post the grade to the trial's trace, so failed trials can be filtered in Langfuse. A trial that hit an API
+    # error was never graded (it is not a failure), so it gets only the "ended" score.
+    trace_id = result.get("trace_id")
+    if result["error"] is None:
+        tracing.score(trace_id, "passed", 1 if result["passed"] else 0, "BOOLEAN")
+    tracing.score(trace_id, "ended", result.get("ended") or "api_error", "CATEGORICAL")
     return result
 
 
@@ -190,7 +201,7 @@ def main() -> None:
             if (task.name, trial) in done:
                 continue
             for attempt in range(1, RATE_LIMIT_RETRIES + 2):
-                r = run_trial(task, args.model)
+                r = run_trial(task, args.model, trial)
                 err = r["error"] or ""
                 if DAILY_LIMIT_MARKER in err or not err.startswith("RateLimitError") or attempt > RATE_LIMIT_RETRIES:
                     break
