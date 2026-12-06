@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TASKS_DIR = ROOT / "evals" / "tasks"
 RESULTS_DIR = ROOT / "evals" / "results"
 CHECK_TIMEOUT = 60
+# The agent retries a rate-limited model call in place (agent.call_model). Rerunning the whole trial, which throws
+# away the requests it already used, is the last resort when those retries are used up.
 RATE_LIMIT_RETRIES = 3
-DAILY_LIMIT_MARKER = "free-models-per-day"
 # unittest's closing summary. Exit code 0 alone is not enough: a module that calls sys.exit(0) when the
 # grader imports it would exit cleanly before any test ran.
 UNITTEST_PASSED = re.compile(r"^Ran [1-9]\d* tests? in [^\n]*\n\nOK( \([^)\n]*\))?\s*\Z", re.M)
@@ -99,14 +100,15 @@ def run_trial(task: Path, model: str, trial: int = 1, nav_tools: bool = False, l
         try:
             with tracing.session(**trace_attributes) as session, contextlib.redirect_stdout(io.StringIO()):
                 result["trace_id"] = session.trace_id  # None when tracing is off; links the trial to its Langfuse trace
-                stats = agent.respond(
+                agent.respond(
                     model, [{"role": "user", "content": prompt}], work, auto_approve=True, nav_tools=nav_tools,
-                    loop_guard=loop_guard,
+                    loop_guard=loop_guard, stats=stats,
                 )
         except openai.APIError as e:
             result["error"] = f"{type(e).__name__}: {e}"[:300]
         result["seconds"] = round(time.time() - started, 1)
-        result.update(stats)
+        # A trial cut short by an API error keeps only its request count: the rest describes a run that never finished.
+        result.update(stats if result["error"] is None else {"requests": stats.get("requests", 0)})
         if result["error"] is None:
             result["passed"], result["check_output"] = grade(task, work)
     # Post the grade to the trial's trace, so failed trials can be filtered in Langfuse. A trial that hit an API
@@ -199,7 +201,7 @@ def main() -> None:
     if not args.model:
         parser.error("--model is required (or use --validate)")
 
-    import agent  # noqa: F401  (loads .env)
+    import agent  # loads .env
     import tracing
 
     check_free_quota(args.model)
@@ -225,20 +227,23 @@ def main() -> None:
         for trial in range(1, args.trials + 1):
             if (task.name, trial) in done:
                 continue
+            requests = 0  # across every attempt, since a rerun trial still used up the requests before it
             for attempt in range(1, RATE_LIMIT_RETRIES + 2):
                 r = run_trial(task, args.model, trial, nav_tools=args.nav_tools, loop_guard=args.loop_guard)
+                requests += r.get("requests", 0)
                 err = r["error"] or ""
-                if DAILY_LIMIT_MARKER in err or not err.startswith("RateLimitError") or attempt > RATE_LIMIT_RETRIES:
+                if agent.DAILY_LIMIT_MARKER in err or not err.startswith("RateLimitError") or attempt > RATE_LIMIT_RETRIES:
                     break
                 wait = 30 * attempt
                 print(f"    rate-limited, retrying in {wait}s ({attempt}/{RATE_LIMIT_RETRIES})", flush=True)
                 time.sleep(wait)
             r["trial"] = trial
+            r["requests"] = requests
             mark = "PASS" if r["passed"] else ("ERROR" if r["error"] else "FAIL")
             print(f"{task.name:28} trial {trial}  {mark:5}  steps={r.get('steps', '-')}  {r['seconds']}s", flush=True)
             if r["error"]:
                 print(f"    {r['error']}")
-            if DAILY_LIMIT_MARKER in (r["error"] or ""):
+            if agent.DAILY_LIMIT_MARKER in (r["error"] or ""):
                 stopped_early = True  # every further request would fail too; don't record this trial
                 break
             results.append(r)

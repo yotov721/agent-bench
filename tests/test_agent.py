@@ -1,7 +1,8 @@
 import json
 
+import openai
 import pytest
-from fake_llm import FakeClient, reply, tool_call
+from fake_llm import FakeClient, api_error, rate_limited, reply, tool_call
 
 import agent
 from evals import run_evals
@@ -195,3 +196,98 @@ def test_loop_guard_runs_are_saved_to_their_own_results_file():
         "poolside-laguna-s-2-1-free+loop-guard.json"
     )
     assert run_evals.results_path("a/b", nav_tools=True, loop_guard=True).name == "a-b+nav-tools+loop-guard.json"
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """Record retry waits instead of sleeping."""
+    waits = []
+    monkeypatch.setattr(agent, "_sleep", waits.append)
+    return waits
+
+
+def test_rate_limited_call_is_retried_in_place_keeping_progress(root, monkeypatch, sleeps):
+    replies = [
+        reply(tool_calls=[tool_call("list_dir", '{"path": "."}')]),
+        rate_limited({"retry-after": "2"}),
+        reply("Done."),
+    ]
+    stats, messages, _ = run(monkeypatch, root, replies, loop_guard=False)
+    assert sleeps == [2.0]
+    assert stats["ended"] == "done" and stats["steps"] == 2 and stats["requests"] == 3 and stats["tool_calls"] == 1
+    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "assistant"]  # the tool ran once
+
+
+@pytest.mark.parametrize(
+    "headers, low, high",
+    [
+        ({"retry-after-ms": "1500"}, 1.5, 1.5),
+        ({"x-ratelimit-reset": "7"}, 7, 7),  # seconds from now
+        ({"x-ratelimit-reset": "{ms}"}, 8, 10),  # OpenRouter: epoch milliseconds
+        ({"x-ratelimit-reset": "{s}"}, 8, 10),  # epoch seconds
+        ({"retry-after": "{date}"}, 7, 10),  # an HTTP date (whole seconds)
+        ({"retry-after": "-3"}, 0, 0),  # never a negative sleep
+    ],
+)
+def test_wait_honours_the_rate_limit_headers(root, monkeypatch, sleeps, headers, low, high):
+    import time
+    from email.utils import formatdate
+
+    reset = time.time() + 10
+    values = {"ms": str(int(reset * 1000)), "s": str(int(reset)), "date": formatdate(reset, usegmt=True)}
+    headers = {k: v.format(**values) for k, v in headers.items()}
+    run(monkeypatch, root, [rate_limited(headers), reply("Done.")], loop_guard=False)
+    assert len(sleeps) == 1 and low <= sleeps[0] <= high
+
+
+def test_rate_limit_without_headers_backs_off(root, monkeypatch, sleeps):
+    stats, _, _ = run(monkeypatch, root, [rate_limited(), rate_limited(), reply("Done.")], loop_guard=False)
+    assert sleeps == [agent.RATE_LIMIT_DEFAULT_WAIT, 2 * agent.RATE_LIMIT_DEFAULT_WAIT]
+    assert stats["requests"] == 3
+
+
+def test_transient_server_errors_are_retried(root, monkeypatch, sleeps):
+    stats, _, _ = run(monkeypatch, root, [api_error(503), reply("Done.")], loop_guard=False)
+    assert stats["ended"] == "done" and stats["requests"] == 2 and len(sleeps) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        rate_limited({"retry-after": str(agent.RETRY_MAX_WAIT + 1)}),  # longer than we are willing to wait
+        rate_limited(body="Rate limit exceeded: free-models-per-day"),  # the daily limit: waiting won't help
+        api_error(400),  # not transient
+    ],
+)
+def test_errors_not_worth_retrying_are_raised_at_once(root, monkeypatch, sleeps, error):
+    monkeypatch.setattr(agent, "client", FakeClient([error]))
+    stats = {}
+    with pytest.raises(openai.APIError):
+        agent.respond("fake", [{"role": "user", "content": "go"}], root, auto_approve=True, stats=stats)
+    assert sleeps == [] and stats["requests"] == 1
+
+
+def test_retries_are_bounded(root, monkeypatch, sleeps):
+    monkeypatch.setattr(agent, "client", FakeClient([rate_limited({"retry-after": "1"})] * (agent.CALL_RETRIES + 1)))
+    stats = {}
+    with pytest.raises(openai.RateLimitError):
+        agent.respond("fake", [{"role": "user", "content": "go"}], root, auto_approve=True, stats=stats)
+    assert len(sleeps) == agent.CALL_RETRIES and stats["requests"] == agent.CALL_RETRIES + 1
+
+
+def test_sdk_retries_are_off_so_every_request_is_counted():
+    assert agent.client.max_retries == 0
+
+
+def test_requests_from_every_attempt_are_recorded_in_the_results(root, monkeypatch, sleeps, tmp_path):
+    # The in-place retries run out, so the runner reruns the trial as a last resort; both attempts count.
+    replies = [rate_limited({"retry-after": "1"})] * (agent.CALL_RETRIES + 1) + [reply("Done.")]
+    monkeypatch.setattr(agent, "client", FakeClient(replies))
+    monkeypatch.setattr(run_evals.time, "sleep", lambda s: None)
+    monkeypatch.setattr(run_evals, "ROOT", tmp_path)
+    monkeypatch.setattr(run_evals, "RESULTS_DIR", tmp_path / "results")
+    monkeypatch.setattr("sys.argv", ["agent-bench-eval", "--model", "fake", "--tasks", "1"])
+    run_evals.main()
+    [result] = json.loads((tmp_path / "results" / "fake.json").read_text())["results"]
+    assert result["error"] is None and result["ended"] == "done"
+    assert result["requests"] == agent.CALL_RETRIES + 2 and result["steps"] == 1

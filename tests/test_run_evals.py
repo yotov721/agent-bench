@@ -1,10 +1,8 @@
 import json
 import shutil
 
-import httpx
-import openai
 import pytest
-from fake_llm import FakeClient, reply, tool_call
+from fake_llm import FakeClient, api_error, reply, tool_call
 
 import agent
 from evals import run_evals
@@ -102,8 +100,7 @@ def test_trial_is_tagged_and_scored_in_langfuse(langfuse, monkeypatch, solved):
 
 
 def test_trial_with_an_api_error_is_not_scored_as_a_failure(langfuse, monkeypatch):
-    error = openai.APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
-    monkeypatch.setattr(agent, "client", FakeClient([error]))
+    monkeypatch.setattr(agent, "client", FakeClient([api_error(400)]))
     result = run_evals.run_trial(TASKS / "01_fix_empty_list", "m")
-    assert result["error"].startswith("APIConnectionError")
+    assert result["error"].startswith("BadRequestError")
     assert [(s["name"], s["value"]) for s in langfuse.scores] == [("ended", "api_error")]

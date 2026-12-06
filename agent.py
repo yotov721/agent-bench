@@ -4,6 +4,9 @@ import argparse
 import json
 import os
 import sys
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import openai
@@ -18,6 +21,13 @@ DEFAULT_MODEL = "poolside/laguna-s-2.1:free"
 BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 MAX_TOKENS = 8000
 MAX_TURNS = 40  # safety cap on model calls per user message
+
+# Retries of a single model call, so a rate limit costs a wait rather than the work done so far.
+CALL_RETRIES = 5
+RETRY_MAX_WAIT = 120  # seconds; if the server asks for longer, the error is raised instead of waiting
+RATE_LIMIT_DEFAULT_WAIT = 10  # seconds, doubled each retry, when a rate-limit reply doesn't say how long to wait
+DAILY_LIMIT_MARKER = "free-models-per-day"  # OpenRouter's daily free-request limit; waiting won't clear it
+_sleep = time.sleep  # replaced in tests
 
 # Loop guard (opt-in): limits that count as "not making progress".
 REPEAT_LIMIT = 3  # the same tool call, with identical arguments, this many times in a row
@@ -51,7 +61,8 @@ def openai_tools(nav_tools: bool = False) -> list[dict]:
 OPENAI_TOOLS = openai_tools()  # the default set, sent with every request
 NAV_OPENAI_TOOLS = openai_tools(nav_tools=True)  # with the opt-in paged read_file and search
 
-client = openai.OpenAI(base_url=BASE_URL, api_key=os.environ.get("OPENROUTER_API_KEY", "missing"))
+# The SDK's own retries are off: call_model() retries instead, so every request is counted and waits are bounded.
+client = openai.OpenAI(base_url=BASE_URL, api_key=os.environ.get("OPENROUTER_API_KEY", "missing"), max_retries=0)
 
 
 def approve(name: str, args: dict, auto_approve: bool) -> bool:
@@ -86,6 +97,61 @@ def run_tool(root: Path, call, auto_approve: bool, nav_tools: bool = False) -> d
                     content, is_error = f"Error: {e!r}", True
         span.update(output=content, is_error=is_error)
     return {"role": "tool", "tool_call_id": call.id, "content": content}
+
+
+def _asked_wait(error: openai.APIError) -> float | None:
+    """Seconds the server asked us to wait, from Retry-After(-Ms) or X-RateLimit-Reset; None if it didn't say."""
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
+    try:
+        if headers.get("retry-after-ms"):
+            return float(headers["retry-after-ms"]) / 1000
+        if headers.get("retry-after"):
+            value = headers["retry-after"]
+            try:
+                return float(value)
+            except ValueError:  # an HTTP date
+                return (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+        if headers.get("x-ratelimit-reset"):
+            value = float(headers["x-ratelimit-reset"])
+            if value > 1e12:  # epoch milliseconds (OpenRouter)
+                value /= 1000
+            return value - time.time() if value > 1e9 else value  # an epoch time, or seconds from now
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _retry_wait(error: openai.APIError, attempt: int) -> float | None:
+    """How long to wait before retrying a failed call, or None if it should not be retried."""
+    if isinstance(error, openai.RateLimitError):
+        if DAILY_LIMIT_MARKER in str(error):
+            return None
+        asked = _asked_wait(error)
+        wait = RATE_LIMIT_DEFAULT_WAIT * 2**attempt if asked is None else max(asked, 0.0)
+        return None if wait > RETRY_MAX_WAIT else wait
+    if isinstance(error, (openai.APIConnectionError, openai.InternalServerError)):  # transient: the SDK retried these too
+        return min(2.0**attempt, RETRY_MAX_WAIT)
+    return None
+
+
+def call_model(model: str, messages: list, stats: dict, nav_tools: bool = False):
+    """One model call, retried in place on rate limits and transient errors so the run keeps its progress.
+    Counts every request in stats["requests"]; raises the last error once retrying is pointless or used up."""
+    for attempt in range(CALL_RETRIES + 1):
+        stats["requests"] += 1
+        try:
+            return client.chat.completions.create(
+                model=model,
+                max_tokens=MAX_TOKENS,
+                tools=NAV_OPENAI_TOOLS if nav_tools else OPENAI_TOOLS,
+                messages=[{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+            )
+        except openai.APIError as e:
+            wait = _retry_wait(e, attempt)
+            if wait is None or attempt == CALL_RETRIES:
+                raise
+            print(f"\n[{type(e).__name__}; retrying in {wait:.0f}s ({attempt + 1}/{CALL_RETRIES})]", flush=True)
+            _sleep(wait)
 
 
 class LoopGuard:
@@ -135,27 +201,30 @@ class LoopGuard:
 
 
 def respond(
-    model: str, messages: list, root: Path, auto_approve: bool, nav_tools: bool = False, loop_guard: bool = False
+    model: str,
+    messages: list,
+    root: Path,
+    auto_approve: bool,
+    nav_tools: bool = False,
+    loop_guard: bool = False,
+    stats: dict | None = None,
 ) -> dict:
     """Run the agent loop for the latest user message, appending to `messages` in place.
     nav_tools (off by default) also offers the paged read_file and the search tool.
 
-    Returns run stats: model calls, tool calls, token counts and why the loop ended
-    ("done", "length", "max_turns", or "no_progress" when the loop guard stopped it).
+    Returns run stats: model calls, API requests (including retries), tool calls, token counts and why the loop
+    ended ("done", "length", "max_turns", or "no_progress" when the loop guard stopped it).
     loop_guard (off by default) enables LoopGuard, and adds a "nudges" count to the stats.
+    Pass a stats dict to have it filled in place, so the counts survive an API error that ends the run.
     """
-    stats = {"steps": 0, "tool_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "ended": "max_turns"}
+    stats = {} if stats is None else stats
+    stats.update(steps=0, requests=0, tool_calls=0, prompt_tokens=0, completion_tokens=0, ended="max_turns")
     guard = LoopGuard() if loop_guard else None
     if guard:
         stats["nudges"] = 0
     for _ in range(MAX_TURNS):
         with tracing.generation(model, messages) as gen:
-            response = client.chat.completions.create(
-                model=model,
-                max_tokens=MAX_TOKENS,
-                tools=NAV_OPENAI_TOOLS if nav_tools else OPENAI_TOOLS,
-                messages=[{"role": "system", "content": SYSTEM_PROMPT}, *messages],
-            )
+            response = call_model(model, messages, stats, nav_tools)
             choice = response.choices[0]
             gen.update(output=choice.message.model_dump(exclude_none=True), usage=response.usage)
 

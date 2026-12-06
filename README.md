@@ -63,7 +63,7 @@ flowchart TD
     check -- "otherwise" --> fail([fail])
     pass --> save["evals/results/model.json<br/>saved after every trial"]
     fail --> save
-    run -. "API error" .-> retry["retry up to 3 times, then redo on the<br/>next run (never scored as a failure)"]
+    run -. "API error" .-> retry["retry the call in place, then the trial up to 3 times,<br/>then redo on the next run (never scored as a failure)"]
 ```
 
 For each task the runner copies `project/` to a temp folder, lets the agent work with auto-approved tools,
@@ -89,8 +89,10 @@ then runs `check.py` in that folder. It passes only if the check exits 0 after i
 - **Every task is validated.** `agent-bench-eval --validate` checks that each task fails before any
   changes and passes with its reference solution, so a broken grader can't skew the results.
 - **Hidden graders.** `check.py` lives outside the agent's working folder.
-- **No credit for API trouble.** Rate-limit and API errors are retried and reported in their own column. They are
-  never counted as the model failing a task.
+- **No credit for API trouble.** A rate-limited or failed model call is retried in place, waiting as long as the
+  `Retry-After` or `X-RateLimit-Reset` header asks (up to 2 minutes), so the trial keeps its progress. Only when those
+  retries run out is the whole trial rerun. Errors that remain are reported in their own column and never counted
+  as the model failing a task. Each result row records the API requests the trial used, retries included.
 - **Resumable.** Results are saved after every trial. Rerunning the same command skips finished trials and
   redoes the ones that hit errors, and the run stops cleanly if the daily free-request limit is reached.
 - **Multiple trials.** Models are non-deterministic. Use `--trials 3` or more and read pass rates, not single runs.
