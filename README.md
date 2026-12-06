@@ -15,6 +15,7 @@ tools.py          list_dir, read_file, write_file, edit_file, run_shell, and opt
 tracing.py        optional Langfuse tracing; does nothing unless the Langfuse keys are set
 evals/
   run_evals.py    runs every task against a model and grades the result
+  sandbox/        Dockerfile for the optional sandboxed shell (--sandbox docker)
   tasks/NN_name/
     task.md       the instruction the agent receives
     project/      the starting files the agent works on
@@ -190,6 +191,10 @@ uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --nav-tool
 # optional experiment: nudge, then stop, a model that loops (results go to a separate <model>+loop-guard.json)
 uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --loop-guard
 
+# optional: run the agent's shell commands in a locked-down container (results go to <model>+docker.json)
+docker build -t agent-bench-sandbox evals/sandbox
+uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --sandbox docker
+
 # lint and unit tests, as CI runs them on Python 3.11 and 3.13
 uv run ruff check . && uv run pytest -q
 ```
@@ -223,6 +228,14 @@ The failure analysis above was done from these traces.
 
 - The tasks are small, single-folder Python projects. They show whether a model can drive the agent loop, not how
   it handles large codebases.
-- The agent has no sandbox: shell commands run on your machine. Approval prompts are on by default in
-  interactive mode, but the benchmark auto-approves them, so run it in a throwaway environment.
+- By default the agent has no sandbox: shell commands run on your machine, with your user's access, and can read
+  any file you can, including the hidden graders under `evals/tasks/`. Approval prompts are on by default in
+  interactive mode, but the benchmark auto-approves them. For unattended benchmark runs, use `--sandbox docker`:
+  each shell command then runs in a fresh container that sees only the trial's work folder, with no network, no
+  host environment variables, a read-only root filesystem and capped CPU, memory and processes. The file tools
+  (read, write, edit, search) were already confined to the work folder; grading still runs on the host. The
+  container's Python (3.13, from `evals/sandbox/Dockerfile`) may differ from yours, and without network access a
+  task can't install packages, so sandboxed results are saved to their own file rather than mixed with host runs.
+  Sandboxed work folders are made under `~/.cache/agent-bench/work`, because Docker VMs such as colima share only
+  the home folder; the run checks first that a container can see files there.
 - Free models are rate-limited and change without notice, so results are a snapshot, not a ranking.

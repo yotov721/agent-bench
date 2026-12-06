@@ -369,3 +369,83 @@ def test_search_does_not_follow_symlinks_out_of_the_workspace(root, tmp_path_fac
 def test_search_needs_no_approval():
     assert "search" not in NEEDS_APPROVAL
     assert describe_call("search", {"pattern": "def f", "path": "src"}) == "search: 'def f' in src"
+
+
+def option(argv, flag):
+    """The value after a command-line flag."""
+    return argv[argv.index(flag) + 1]
+
+
+def test_docker_command_isolates_the_shell(root, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-TEST")
+    argv = tools.DockerShell().argv(root, "pytest -q", "agent-bench-x")
+    assert argv[:3] == ["docker", "run", "--rm"] and option(argv, "--name") == "agent-bench-x"
+    assert argv[-4:] == [tools.SANDBOX_IMAGE, "sh", "-c", "pytest -q"]
+    assert option(argv, "--network") == "none"
+    assert option(argv, "--cpus") == tools.SANDBOX_CPUS
+    assert option(argv, "--memory") == option(argv, "--memory-swap") == tools.SANDBOX_MEMORY
+    assert option(argv, "--pids-limit") == str(tools.SANDBOX_PIDS)
+    assert "--read-only" in argv and option(argv, "--cap-drop") == "ALL"
+    # Only the workspace is mounted, and the only environment variable passed in is HOME.
+    assert [option(argv[i:], "--volume") for i, a in enumerate(argv) if a == "--volume"] == [f"{root}:/work"]
+    assert [argv[i + 1] for i, a in enumerate(argv) if a in ("--env", "-e")] == ["HOME=/tmp"]
+    assert not any(a in ("--env-file", "--privileged", "-v", "--mount") for a in argv)
+    assert "sk-or-TEST" not in " ".join(argv)
+    assert option(argv, "--workdir") == "/work"
+    assert option(argv, "--user") == f"{os.getuid()}:{os.getgid()}"
+
+
+def test_docker_limits_are_configurable(root):
+    argv = tools.DockerShell(image="img", cpus="0.5", memory="512m", pids=64).argv(root, "ls", "n")
+    assert (option(argv, "--cpus"), option(argv, "--memory"), option(argv, "--pids-limit")) == ("0.5", "512m", "64")
+    assert argv[-4] == "img"
+
+
+@pytest.fixture
+def fake_docker(tmp_path, monkeypatch):
+    """A `docker` on PATH that logs its arguments and environment instead of starting containers."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "docker.log"
+    script = bin_dir / "docker"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{log}"\n'
+        f'env > "{log}.env"\n'
+        'if [ "$1" = run ]; then\n'
+        '  case "$*" in *"sleep 30"*) sleep 30;; esac\n'
+        '  echo "ran in container"; exit 4\n'
+        "fi\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+def test_docker_shell_runs_the_command_through_docker(root, fake_docker, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-TEST")
+    out = execute(root, "run_shell", {"command": "echo hi"}, shell=tools.DockerShell())
+    assert out.startswith("exit code: 4\nstdout:\nran in container")
+    [logged] = fake_docker.read_text().splitlines()
+    assert logged.startswith("run --rm --name agent-bench-") and logged.endswith(f"{tools.SANDBOX_IMAGE} sh -c echo hi")
+    assert "sk-or-TEST" not in (fake_docker.parent / "docker.log.env").read_text()
+
+
+def test_docker_shell_timeout_kills_the_container(root, fake_docker, monkeypatch):
+    monkeypatch.setattr(tools, "SHELL_TIMEOUT", 1)
+    with pytest.raises(ToolError, match="timed out"):
+        execute(root, "run_shell", {"command": "sleep 30"}, shell=tools.DockerShell())
+    run_line, kill_line = fake_docker.read_text().splitlines()
+    name = option(run_line.split(), "--name")
+    assert kill_line == f"kill {name}"
+
+
+def test_run_shell_uses_the_given_shell(root):
+    class Recorder:
+        def run(self, root, command):
+            self.call = (root, command)
+            return "recorded"
+
+    shell = Recorder()
+    assert execute(root, "run_shell", {"command": "make test"}, shell=shell) == "recorded"
+    assert shell.call == (root, "make test")

@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 
 import pytest
 from fake_llm import FakeClient, api_error, reply, tool_call
@@ -104,3 +105,59 @@ def test_trial_with_an_api_error_is_not_scored_as_a_failure(langfuse, monkeypatc
     result = run_evals.run_trial(TASKS / "01_fix_empty_list", "m")
     assert result["error"].startswith("BadRequestError")
     assert [(s["name"], s["value"]) for s in langfuse.scores] == [("ended", "api_error")]
+
+
+def test_sandboxed_trial_runs_shell_commands_in_docker(no_tracing, monkeypatch, tmp_path):
+    import tools
+
+    commands = []
+
+    def run(self, root, command):
+        commands.append(command)
+        assert tmp_path in root.parents  # the work folder is made where Docker can mount it
+        return "exit code: 0"
+
+    monkeypatch.setattr(tools, "SANDBOX_WORK_DIR", tmp_path)
+    monkeypatch.setattr(tools.DockerShell, "run", run)
+    replies = [reply(tool_calls=[tool_call("run_shell", '{"command": "python -m unittest"}')]), reply("Done.")]
+    monkeypatch.setattr(agent, "client", FakeClient(replies))
+    result = run_evals.run_trial(TASKS / "01_fix_empty_list", "m", sandbox="docker")
+    assert result["error"] is None and commands == ["python -m unittest"]
+
+
+def test_sandbox_runs_are_saved_to_their_own_results_file():
+    assert run_evals.results_path("a/b:free", sandbox="docker").name == "a-b-free+docker.json"
+    assert run_evals.results_path("a/b:free", loop_guard=True, sandbox="docker").name == "a-b-free+loop-guard+docker.json"
+    assert run_evals.results_path("a/b:free", sandbox="host").name == "a-b-free.json"
+
+
+def test_sandbox_check_explains_a_missing_docker(monkeypatch):
+    monkeypatch.setattr(run_evals.shutil, "which", lambda name: None)
+    with pytest.raises(SystemExit, match="docker command was not found"):
+        run_evals.check_sandbox()
+
+
+def test_sandbox_check_explains_how_to_build_a_missing_image(monkeypatch):
+    monkeypatch.setattr(run_evals.shutil, "which", lambda name: "/usr/bin/docker")
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 1, "", "Error: No such image: agent-bench-sandbox")
+
+    monkeypatch.setattr(run_evals.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit, match="docker build -t agent-bench-sandbox evals/sandbox"):
+        run_evals.check_sandbox()
+    assert calls == [["docker", "image", "inspect", "agent-bench-sandbox"]]
+
+
+def test_sandbox_check_catches_a_work_folder_docker_cannot_see(monkeypatch, tmp_path):
+    import tools
+
+    monkeypatch.setattr(tools, "SANDBOX_WORK_DIR", tmp_path)
+    monkeypatch.setattr(run_evals.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(run_evals.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
+    # What a container shows when Docker mounted an unshared folder: an empty /work.
+    monkeypatch.setattr(tools.DockerShell, "run", lambda self, root, command: "exit code: 1\nstderr:\nNo such file")
+    with pytest.raises(SystemExit, match="could not see a file"):
+        run_evals.check_sandbox()

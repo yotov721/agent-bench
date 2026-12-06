@@ -79,15 +79,22 @@ def validate(tasks: list[Path]) -> bool:
     return ok
 
 
-def run_trial(task: Path, model: str, trial: int = 1, nav_tools: bool = False, loop_guard: bool = False) -> dict:
+def run_trial(
+    task: Path, model: str, trial: int = 1, nav_tools: bool = False, loop_guard: bool = False, sandbox: str = "host"
+) -> dict:
     import openai
 
     import agent
+    import tools
     import tracing
 
     prompt = (task / "task.md").read_text().strip()
     result = {"task": task.name, "passed": False, "error": None}
-    with tempfile.TemporaryDirectory() as tmp:
+    tmp_parent = None
+    if sandbox == "docker":  # the work folder must be somewhere the Docker daemon can mount it
+        tools.SANDBOX_WORK_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_parent = tools.SANDBOX_WORK_DIR
+    with tempfile.TemporaryDirectory(dir=tmp_parent) as tmp:
         work = Path(tmp).resolve() / "p"
         shutil.copytree(task / "project", work)
         started = time.time()
@@ -102,7 +109,7 @@ def run_trial(task: Path, model: str, trial: int = 1, nav_tools: bool = False, l
                 result["trace_id"] = session.trace_id  # None when tracing is off; links the trial to its Langfuse trace
                 agent.respond(
                     model, [{"role": "user", "content": prompt}], work, auto_approve=True, nav_tools=nav_tools,
-                    loop_guard=loop_guard, stats=stats,
+                    loop_guard=loop_guard, stats=stats, shell=tools.DockerShell() if sandbox == "docker" else None,
                 )
         except openai.APIError as e:
             result["error"] = f"{type(e).__name__}: {e}"[:300]
@@ -118,6 +125,41 @@ def run_trial(task: Path, model: str, trial: int = 1, nav_tools: bool = False, l
         tracing.score(trace_id, "passed", 1 if result["passed"] else 0, "BOOLEAN")
     tracing.score(trace_id, "ended", result.get("ended") or "api_error", "CATEGORICAL")
     return result
+
+
+def check_sandbox() -> None:
+    """--sandbox docker needs the docker CLI, a running daemon and the sandbox image; say how to get them if not."""
+    import tools
+
+    if not shutil.which("docker"):
+        sys.exit("--sandbox docker needs Docker, and the docker command was not found.")
+    try:
+        proc = subprocess.run(
+            ["docker", "image", "inspect", tools.SANDBOX_IMAGE], capture_output=True, text=True, timeout=60
+        )
+    except subprocess.TimeoutExpired:
+        sys.exit("--sandbox docker: Docker did not answer within 60s. Is the Docker daemon running?")
+    if proc.returncode != 0:
+        sys.exit(
+            f"--sandbox docker: the {tools.SANDBOX_IMAGE} image is not available ({proc.stderr.strip()}).\n"
+            f"Start Docker and build it with: docker build -t {tools.SANDBOX_IMAGE} evals/sandbox"
+        )
+    # Docker mounts a folder its VM can't see as an empty directory, without an error; check that a file written
+    # here shows up in the container.
+    tools.SANDBOX_WORK_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tools.SANDBOX_WORK_DIR) as tmp:
+        root = Path(tmp).resolve()
+        (root / "probe.txt").write_text("agent-bench-probe")
+        try:
+            out = tools.DockerShell().run(root, "cat probe.txt")
+        except tools.ToolError as e:
+            out = str(e)
+    if "agent-bench-probe" not in out:
+        sys.exit(
+            f"--sandbox docker: a container could not see a file in {tools.SANDBOX_WORK_DIR}, so the work folder "
+            f"would be empty inside it. Share that folder with Docker (Docker Desktop: Settings > Resources > File "
+            f"sharing; colima: mounts in its config).\n{out}"
+        )
 
 
 def check_free_quota(model: str) -> None:
@@ -145,7 +187,7 @@ def check_free_quota(model: str) -> None:
         print("Warning: a single task can use 10+ requests, so this run may stop early. It can be resumed later.")
 
 
-def results_path(model: str, nav_tools: bool = False, loop_guard: bool = False) -> Path:
+def results_path(model: str, nav_tools: bool = False, loop_guard: bool = False, sandbox: str = "host") -> Path:
     """Where a model's results go. A run with non-default harness options gets its own file, so resuming never
     mixes trials run under different settings, and the default file stays comparable with earlier runs."""
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", model).strip("-")
@@ -153,6 +195,8 @@ def results_path(model: str, nav_tools: bool = False, loop_guard: bool = False) 
         slug += "+nav-tools"
     if loop_guard:
         slug += "+loop-guard"
+    if sandbox != "host":
+        slug += f"+{sandbox}"
     return RESULTS_DIR / f"{slug}.json"
 
 
@@ -193,6 +237,12 @@ def main() -> None:
         help="nudge, then stop, a model that repeats the same tool call, keeps rewriting a file or sends empty "
              "replies (off by default, so results stay comparable; saved to a separate results file)",
     )
+    parser.add_argument(
+        "--sandbox", choices=["host", "docker"], default="host",
+        help="where the agent's shell commands run: on this machine (default), or in a locked-down container with "
+             "only the work folder, no network and capped resources (needs the evals/sandbox image; saved to a "
+             "separate results file)",
+    )
     args = parser.parse_args()
 
     tasks = task_dirs(args.tasks)
@@ -204,12 +254,15 @@ def main() -> None:
     import agent  # loads .env
     import tracing
 
+    if args.sandbox == "docker":
+        check_sandbox()
     check_free_quota(args.model)
 
     RESULTS_DIR.mkdir(exist_ok=True)
-    out = results_path(args.model, nav_tools=args.nav_tools, loop_guard=args.loop_guard)
-    options = {"nav_tools": args.nav_tools, "loop_guard": args.loop_guard}
-    options = {k: v for k, v in options.items() if v}  # only the non-default ones
+    out = results_path(args.model, nav_tools=args.nav_tools, loop_guard=args.loop_guard, sandbox=args.sandbox)
+    options = {k: v for k, v in {"nav_tools": args.nav_tools, "loop_guard": args.loop_guard}.items() if v}
+    if args.sandbox != "host":
+        options["sandbox"] = args.sandbox
 
     def save() -> None:
         out.write_text(json.dumps({"model": args.model, "trials": args.trials, **options, "results": results}, indent=2))
@@ -229,7 +282,9 @@ def main() -> None:
                 continue
             requests = 0  # across every attempt, since a rerun trial still used up the requests before it
             for attempt in range(1, RATE_LIMIT_RETRIES + 2):
-                r = run_trial(task, args.model, trial, nav_tools=args.nav_tools, loop_guard=args.loop_guard)
+                r = run_trial(
+                    task, args.model, trial, nav_tools=args.nav_tools, loop_guard=args.loop_guard, sandbox=args.sandbox
+                )
                 requests += r.get("requests", 0)
                 err = r["error"] or ""
                 if agent.DAILY_LIMIT_MARKER in err or not err.startswith("RateLimitError") or attempt > RATE_LIMIT_RETRIES:

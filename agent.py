@@ -72,7 +72,7 @@ def approve(name: str, args: dict, auto_approve: bool) -> bool:
     return answer in ("y", "yes")
 
 
-def run_tool(root: Path, call, auto_approve: bool, nav_tools: bool = False) -> dict:
+def run_tool(root: Path, call, auto_approve: bool, nav_tools: bool = False, shell=None) -> dict:
     """Execute one tool call and build the matching tool message."""
     name = call.function.name
     is_error = False
@@ -90,7 +90,7 @@ def run_tool(root: Path, call, auto_approve: bool, nav_tools: bool = False) -> d
             else:
                 print(f"  -> {describe_call(name, args)}")
                 try:
-                    content = execute(root, name, args, nav_tools=nav_tools)
+                    content = execute(root, name, args, nav_tools=nav_tools, shell=shell)
                 except (ToolError, OSError) as e:
                     content, is_error = f"Error: {e}", True
                 except Exception as e:  # a bad call from the model must never crash the loop
@@ -208,6 +208,7 @@ def respond(
     nav_tools: bool = False,
     loop_guard: bool = False,
     stats: dict | None = None,
+    shell=None,
 ) -> dict:
     """Run the agent loop for the latest user message, appending to `messages` in place.
     nav_tools (off by default) also offers the paged read_file and the search tool.
@@ -216,6 +217,7 @@ def respond(
     ended ("done", "length", "max_turns", or "no_progress" when the loop guard stopped it).
     loop_guard (off by default) enables LoopGuard, and adds a "nudges" count to the stats.
     Pass a stats dict to have it filled in place, so the counts survive an API error that ends the run.
+    shell is where run_shell commands run (tools.HostShell by default, or tools.DockerShell).
     """
     stats = {} if stats is None else stats
     stats.update(steps=0, requests=0, tool_calls=0, prompt_tokens=0, completion_tokens=0, ended="max_turns")
@@ -261,7 +263,7 @@ def respond(
 
         for call in msg.tool_calls:
             stats["tool_calls"] += 1
-            messages.append(run_tool(root, call, auto_approve, nav_tools=nav_tools))
+            messages.append(run_tool(root, call, auto_approve, nav_tools=nav_tools, shell=shell))
         # Checked after every call has its result, so the history stays valid whether the run goes on or ends here.
         problem = guard.after_tool_calls(msg.tool_calls) if guard else None
         if problem and not guard.nudge(messages, problem, stats):

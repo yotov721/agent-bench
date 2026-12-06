@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 MAX_OUTPUT_CHARS = 20_000
@@ -19,6 +20,16 @@ SEARCH_SKIP_DIRS = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node
 
 # Credentials loaded from .env; kept out of run_shell so the model can't read (and send on) the keys.
 SECRET_ENV_VARS = {"OPENROUTER_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"}
+
+# The optional Docker sandbox for run_shell (see DockerShell). Build the image with: docker build -t <image> evals/sandbox
+SANDBOX_IMAGE = "agent-bench-sandbox"
+SANDBOX_CPUS = "2"
+SANDBOX_MEMORY = "2g"
+SANDBOX_PIDS = 256
+# Where sandboxed work folders are made. The Docker daemon often runs in a VM that sees only part of this machine's
+# disk: colima shares just the home folder, so a folder in the system temp dir (/var/folders on macOS) would be
+# mounted as an empty directory. Every common setup (Docker Desktop, colima, native Linux) shares the home folder.
+SANDBOX_WORK_DIR = Path.home() / ".cache" / "agent-bench" / "work"
 
 TOOLS = [
     {
@@ -244,10 +255,13 @@ def describe_call(name: str, args: dict) -> str:
     return f"{name}: {args.get('path', '')}"
 
 
-def execute(root: Path, name: str, args: dict, nav_tools: bool = False) -> str:
+def execute(
+    root: Path, name: str, args: dict, nav_tools: bool = False, shell: "HostShell | DockerShell | None" = None
+) -> str:
     """Run a tool and return its text result. Raises ToolError on expected failures.
 
     Without nav_tools, only TOOLS exist, and they behave as they always have: read_file ignores offset and limit.
+    shell is where run_shell runs its command: HostShell (the default) or DockerShell.
     """
     if name == "list_dir":
         target = _resolve(root, args["path"])
@@ -300,30 +314,83 @@ def execute(root: Path, name: str, args: dict, nav_tools: bool = False) -> str:
         return f"Edited {args['path']}."
 
     if name == "run_shell":
-        # stdin is closed so a prompting command can't read the user's terminal. Output goes to temporary files
-        # and only the shell is waited on, so a process it backgrounds can't hold the call open. The command runs
-        # in its own process group, which is killed afterwards so nothing it started outlives it.
-        with tempfile.TemporaryFile("w+", errors="replace") as out, \
-                tempfile.TemporaryFile("w+", errors="replace") as err:
-            proc = subprocess.Popen(
-                args["command"], shell=True, cwd=root,
-                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                env={k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS},
-                start_new_session=True,
-            )
-            try:
-                proc.wait(timeout=SHELL_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                raise ToolError(f"Command timed out after {SHELL_TIMEOUT}s.")
-            finally:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass  # the group has already exited
-                proc.wait()
-            out.seek(0)
-            err.seek(0)
-            stdout, stderr = out.read(), err.read()
-        return _truncate(f"exit code: {proc.returncode}\nstdout:\n{stdout}\nstderr:\n{stderr}")
+        return (shell or HostShell()).run(root, args["command"])
 
     raise ToolError(f"Unknown tool '{name}'.")
+
+
+def _run_process(command: str | list[str], cwd: Path, on_timeout=None) -> str:
+    """Run a command (a shell string, or an argv list) and report its exit code and output.
+
+    stdin is closed so a prompting command can't read the user's terminal. Output goes to temporary files and only
+    the started process is waited on, so a process it backgrounds can't hold the call open. It runs in its own
+    process group, which is killed afterwards so nothing it started outlives it.
+    """
+    with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
+        proc = subprocess.Popen(
+            command, shell=isinstance(command, str), cwd=cwd,
+            stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+            env={k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS},
+            start_new_session=True,
+        )
+        try:
+            proc.wait(timeout=SHELL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            if on_timeout:
+                on_timeout()
+            raise ToolError(f"Command timed out after {SHELL_TIMEOUT}s.")
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass  # the group has already exited
+            proc.wait()
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = out.read(), err.read()
+    return _truncate(f"exit code: {proc.returncode}\nstdout:\n{stdout}\nstderr:\n{stderr}")
+
+
+class HostShell:
+    """Runs run_shell commands directly on this machine, in the workspace root. The default."""
+
+    def run(self, root: Path, command: str) -> str:
+        return _run_process(command, cwd=root)
+
+
+class DockerShell:
+    """Runs each run_shell command in a fresh, locked-down container (opt-in, for benchmark runs).
+
+    The container sees only the workspace, mounted at /work: not the rest of the disk (so not the hidden graders),
+    not the network, and not this machine's environment variables. CPU, memory and process count are capped. Each
+    command gets a new container, so, as on the host, nothing it starts outlives it.
+    """
+
+    def __init__(self, image: str = SANDBOX_IMAGE, cpus: str = SANDBOX_CPUS, memory: str = SANDBOX_MEMORY,
+                 pids: int = SANDBOX_PIDS):
+        self.image, self.cpus, self.memory, self.pids = image, cpus, memory, pids
+
+    def argv(self, root: Path, command: str, name: str) -> list[str]:
+        argv = [
+            "docker", "run", "--rm", "--name", name,
+            "--network", "none",
+            "--cpus", self.cpus, "--memory", self.memory, "--memory-swap", self.memory, "--pids-limit", str(self.pids),
+            "--read-only", "--tmpfs", "/tmp",  # only the workspace and /tmp are writable
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--env", "HOME=/tmp",  # the only variable set from outside: the host environment never reaches it
+            "--volume", f"{root}:/work", "--workdir", "/work",
+        ]
+        if hasattr(os, "getuid"):  # files the command writes stay owned by the user running the benchmark
+            argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        return argv + [self.image, "sh", "-c", command]
+
+    def run(self, root: Path, command: str) -> str:
+        name = f"agent-bench-{uuid.uuid4().hex[:12]}"
+
+        def kill() -> None:  # stopping the docker client alone would leave the container running
+            try:
+                subprocess.run(["docker", "kill", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass  # the timeout is still reported; --rm removes the container once it stops
+
+        return _run_process(self.argv(root, command, name), cwd=root, on_timeout=kill)
