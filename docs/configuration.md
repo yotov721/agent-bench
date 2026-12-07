@@ -34,7 +34,7 @@ agent-bench-eval --model ID [--trials N] [--tasks T ...] [--nav-tools] [--loop-g
 | `--trials N` | 1 | Runs per task. Use 3 or more for numbers you want to compare |
 | `--tasks T ...` | all | Only some tasks. A number selects by task number (`1` and `01` both mean task 01, not 10); any other text matches part of the folder name (`csv`, `rename`) |
 | `--nav-tools` | off | Offer the paged `read_file` and `search` |
-| `--loop-guard` | off | Nudge, then stop, a model that is looping (see [Architecture](architecture.md#loop-guard-opt-in---loop-guard)) |
+| `--loop-guard` | off | Nudge, then stop, a model that is looping (see the README's [failure analysis](../README.md#failure-analysis)) |
 | `--sandbox` | `host` | `docker` runs shell commands in the locked-down container (build it first: `docker build -t agent-bench-sandbox evals/sandbox`) |
 
 ### Results files

@@ -63,18 +63,5 @@ Results files written before trace ids and request counts were added (the publis
 
 ## Reading results
 
-Pass rate, counting only trials that were graded:
-
-```bash
-python3 - <<'PY'
-import json, glob
-for path in sorted(glob.glob("evals/results/*.json")):
-    data = json.load(open(path))
-    graded = [r for r in data["results"] if not r["error"]]
-    passed = sum(r["passed"] for r in graded)
-    errors = len(data["results"]) - len(graded)
-    print(f"{data['model']:45} {passed}/{len(graded)} passed, {errors} API errors")
-PY
-```
-
-The runner prints a per-task summary table at the end of every run (`summarize()` in `evals/run_evals.py`).
+The runner prints a per-task summary at the end of every run. To compare several results files, use
+[`examples/compare_results.py`](../examples/compare_results.py). It counts only graded trials, as above.
