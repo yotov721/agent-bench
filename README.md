@@ -209,6 +209,21 @@ curl -s "https://openrouter.ai/api/v1/models?supported_parameters=tools" \
   | python3 -c "import json,sys; [print(m['id']) for m in json.load(sys.stdin)['data'] if float(m['pricing']['prompt'])==0]"
 ```
 
+## Screenshots
+
+The agent fixing a bug interactively (run with `--yes`, so it doesn't stop to ask before each edit and command):
+
+![agent-bench fixing stats.py: it lists the folder, reads the file, makes three edits, runs Python to check them, and summarizes the fix](docs/screenshots/agent-session.svg)
+
+A benchmark run on three tasks, with the per-task summary the runner prints at the end:
+
+![agent-bench-eval running tasks 01, 07 and 09: three passes, then a table of steps, tokens and seconds per task](docs/screenshots/eval-run.svg)
+
+Checking the benchmark itself, with no model calls: every task fails untouched and passes with its reference
+solution, then lint and unit tests, as CI runs them:
+
+![agent-bench-eval --validate reporting ok for all ten tasks, then ruff and pytest passing](docs/screenshots/validate.svg)
+
 ## Tracing
 
 Uncomment and fill in `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` in `.env` and each run appears in Langfuse as
