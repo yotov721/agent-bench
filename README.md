@@ -1,11 +1,19 @@
 # agent-bench
 
+[![CI](https://github.com/yotov721/agent-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/yotov721/agent-bench/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+
 A small coding agent and a benchmark for measuring how well different LLMs drive it.
 
 The agent is a plain tool-use loop (read, write and edit files, run shell commands) that works with any
 OpenAI-compatible API. The benchmark gives it ten small programming tasks, grades each result with a hidden
 test, and reports pass rate, steps, tokens and time per model. It is set up to compare **free** models on
 [OpenRouter](https://openrouter.ai), with every run traced in [Langfuse](https://langfuse.com).
+
+**Contents:** [How it works](#how-it-works) · [The tasks](#the-tasks) · [Results](#results) ·
+[Failure analysis](#failure-analysis) · [Quick start](#quick-start) · [Tracing](#tracing) ·
+[Limitations](#limitations) · [Documentation](#documentation) · [License](#license)
 
 ## How it works
 
@@ -176,24 +184,25 @@ locked in `uv.lock`, so with [uv](https://docs.astral.sh/uv/) a run uses the sam
 uv sync --extra dev         # creates .venv with the locked versions, the agent-bench commands and the dev tools
 cp .env.example .env        # then fill in OPENROUTER_API_KEY
 
+# <model-id> is any tool-calling model, e.g. a free one from the list below
 # chat with the agent in a project folder (it asks before writing files or running commands)
-uv run agent-bench --root /path/to/project
+uv run agent-bench --root /path/to/project --model <model-id>
 
 # check the benchmark tasks themselves (no model calls)
 uv run agent-bench-eval --validate
 
 # evaluate a model: 2 trials per task, results in evals/results/
-uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2
+uv run agent-bench-eval --model <model-id> --trials 2
 
 # optional: also offer paged read_file and search (results go to a separate <model>+nav-tools.json)
-uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --nav-tools
+uv run agent-bench-eval --model <model-id> --trials 2 --nav-tools
 
 # optional experiment: nudge, then stop, a model that loops (results go to a separate <model>+loop-guard.json)
-uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --loop-guard
+uv run agent-bench-eval --model <model-id> --trials 2 --loop-guard
 
 # optional: run the agent's shell commands in a locked-down container (results go to <model>+docker.json)
 docker build -t agent-bench-sandbox evals/sandbox
-uv run agent-bench-eval --model poolside/laguna-s-2.1:free --trials 2 --sandbox docker
+uv run agent-bench-eval --model <model-id> --trials 2 --sandbox docker
 
 # lint and unit tests, as CI runs them on Python 3.11 and 3.13
 uv run ruff check . && uv run pytest -q
@@ -254,3 +263,15 @@ The failure analysis above was done from these traces.
   Sandboxed work folders are made under `~/.cache/agent-bench/work`, because Docker VMs such as colima share only
   the home folder; the run checks first that a container can see files there.
 - Free models are rate-limited and change without notice, so results are a snapshot, not a ranking.
+
+## Documentation
+
+- [Installation](docs/installation.md): what the Quick start leaves out: other providers, Windows, troubleshooting
+- [Documentation](docs/README.md): architecture details, CLI and configuration reference, writing eval tasks, results format
+- [Examples](examples/README.md): a demo project to try the agent on, and a script to compare models
+- [Contributing](CONTRIBUTING.md): how to run the checks, add a task or share results
+- [Changelog](CHANGELOG.md) and [Roadmap](ROADMAP.md)
+
+## License
+
+[MIT](LICENSE)
