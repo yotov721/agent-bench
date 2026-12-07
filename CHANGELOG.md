@@ -9,6 +9,12 @@ minor version bump.
 
 ## [Unreleased]
 
+### Fixed
+
+- The default model is now `nvidia/nemotron-3.5-lightning:free`. The previous default,
+  `poolside/laguna-s-2.1:free`, is no longer free on OpenRouter, so a fresh install failed on its first model call
+  unless `--model` or `LLM_MODEL` was set.
+
 ## [0.1.0] - 2026-12-07
 
 First release.
