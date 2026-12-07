@@ -1,0 +1,66 @@
+name: Bug report
+description: The agent, a tool, the eval runner or a grader does something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't paste API keys or the contents of your `.env`.
+        If the bug lets the agent escape its work folder or the Docker sandbox, report it privately instead (see CONTRIBUTING.md).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Agent loop (agent-bench / agent.py)
+        - Tools (tools.py)
+        - Eval runner (agent-bench-eval / run_evals.py)
+        - A task's grader or reference solution
+        - Docker sandbox
+        - Langfuse tracing
+        - Installation or packaging
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The exact command you ran, and the task or project folder if it matters.
+      placeholder: uv run agent-bench-eval --model <model> --tasks 5 --trials 1
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Terminal output, a traceback, or the relevant entry from `evals/results/*.json`. A Langfuse trace id helps too.
+      render: text
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      placeholder: nvidia/nemotron-3.5-lightning:free on OpenRouter
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, and the commit you are on (`git rev-parse --short HEAD`).
+      placeholder: macOS 15, Python 3.13, abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - uv sync
+        - pip install -e .
+        - Other

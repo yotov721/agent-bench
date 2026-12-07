@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest a change to the agent, the tools or the benchmark harness
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: What are you trying to do that is hard or impossible now?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
+  - type: dropdown
+    id: comparability
+    attributes:
+      label: Does it change what the model sees by default?
+      description: Changes to the system prompt, tool definitions or limits make new results incomparable with published ones, so they usually belong behind an opt-in flag.
+      options:
+        - "No"
+        - "Yes, so it should be an opt-in flag"
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
