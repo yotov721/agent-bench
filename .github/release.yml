@@ -1,0 +1,15 @@
+# Categories for GitHub's "Generate release notes" button, used to draft the next CHANGELOG.md section.
+changelog:
+  exclude:
+    labels: [duplicate, invalid, wontfix]
+  categories:
+    - title: Benchmark changes (results not comparable with earlier versions)
+      labels: [benchmark]
+    - title: New features
+      labels: [enhancement]
+    - title: Bug fixes
+      labels: [bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Other changes
+      labels: ["*"]
