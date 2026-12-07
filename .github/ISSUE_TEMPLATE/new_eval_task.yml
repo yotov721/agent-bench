@@ -1,0 +1,41 @@
+name: New eval task
+description: Propose a task for the benchmark
+labels: [enhancement]
+title: "Task proposal: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read "Adding an eval task" in CONTRIBUTING.md first. A good task tests something the current ten don't, and can be graded automatically and deterministically.
+  - type: textarea
+    id: skill
+    attributes:
+      label: What does it test?
+      description: The skill or failure mode, and why the existing tasks don't cover it.
+    validations:
+      required: true
+  - type: textarea
+    id: instruction
+    attributes:
+      label: Draft task.md
+      description: The instruction the agent would receive, written as a user would write it.
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: grading
+    attributes:
+      label: How it would be graded
+      description: What check.py would test. Everything it requires should follow from the instruction.
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Checklist
+      options:
+        - label: The untouched project fails the grader, and a reference solution passes it
+          required: true
+        - label: Grading needs no network, has no randomness and runs in under 60 seconds
+          required: true
+        - label: I'm willing to open the pull request for it
