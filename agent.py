@@ -17,7 +17,7 @@ load_dotenv(Path(__file__).parent / ".env")  # before tracing/client setup, whic
 import tracing  # noqa: E402
 from tools import NEEDS_APPROVAL, ToolError, describe_call, execute, tool_definitions  # noqa: E402
 
-DEFAULT_MODEL = "poolside/laguna-s-2.1:free"
+DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"  # free models come and go; check before relying on it
 BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 MAX_TOKENS = 8000
 MAX_TURNS = 40  # safety cap on model calls per user message

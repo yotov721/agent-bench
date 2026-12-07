@@ -15,12 +15,10 @@ their results are published.
 - Rate limits retried in place instead of rerunning whole trials; requests counted per trial.
 - Opt-in `--nav-tools` (paged `read_file`, `search`), `--loop-guard` and `--sandbox docker`.
 - Packaging with `pyproject.toml` and `uv.lock`; CI on Python 3.11 and 3.13.
+- A default model that is free today (`nvidia/nemotron-3.5-lightning:free`), replacing one OpenRouter stopped offering for free.
 
 ## Now
 
-- **Replace the default model.** As of 2026-12-07, none of the three benchmarked models is free on OpenRouter
-  any more, including `poolside/laguna-s-2.1:free`, the default in `agent.py`. A fresh install fails on its
-  first model call until `--model` or `LLM_MODEL` is set.
 - **Rerun the benchmark on models that are free today**, 3 trials per task, on the current harness, so the results
   include trace ids and request counts. Keep the 2026-10-16 results as they are, labelled with their date.
 
