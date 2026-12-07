@@ -251,8 +251,8 @@ The failure analysis above was done from these traces.
 
 ## Documentation
 
-- [Installation](docs/installation.md): setup, other providers, the optional extras, troubleshooting
-- [Documentation](docs/README.md): architecture, CLI and configuration reference, writing eval tasks, results format
+- [Installation](docs/installation.md): what the Quick start leaves out: other providers, Windows, troubleshooting
+- [Documentation](docs/README.md): architecture details, CLI and configuration reference, writing eval tasks, results format
 - [Examples](examples/README.md): a demo project to try the agent on, and a script to compare models
 - [Contributing](CONTRIBUTING.md): how to run the checks, add a task or share results
 - [Changelog](CHANGELOG.md) and [Roadmap](ROADMAP.md)
