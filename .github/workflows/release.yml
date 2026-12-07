@@ -1,0 +1,56 @@
+name: Release
+
+# Publishes a GitHub release when a version tag is pushed. To cut one:
+#   1. Set `version` in pyproject.toml and move the CHANGELOG.md entries from [Unreleased] to a new
+#      `## [X.Y.Z] - YYYY-MM-DD` section, in a pull request.
+#   2. After it merges:  git tag vX.Y.Z && git push origin vX.Y.Z
+# The release notes are that version's CHANGELOG.md section, and the built sdist and wheel are attached.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Check the tag matches the package version
+        run: |
+          version=$(grep -m1 '^version = ' pyproject.toml | cut -d '"' -f2)
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version ${version} in pyproject.toml"
+            exit 1
+          fi
+      - name: Install (exact versions from uv.lock)
+        run: uv sync --locked --extra dev
+      - name: Lint, test and validate the tasks
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync pytest -q
+          uv run --no-sync agent-bench-eval --validate
+      - name: Build
+        run: uv build
+      - name: Extract this version's changelog section
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^\[[^]]+\]: / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for ${version}"
+            exit 1
+          fi
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --notes-file release-notes.md --verify-tag
