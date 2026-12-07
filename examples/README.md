@@ -1,14 +1,12 @@
 # Examples
 
 Ways to use agent-bench, each tested against the code in this repository. Commands assume you are in the
-repository folder and have run `uv sync` (see [Installation](../docs/installation.md)).
+repository folder and have followed the README's [Quick start](../README.md#quick-start).
 
 - [1. Fix a bug with the agent](#1-fix-a-bug-with-the-agent)
 - [2. More tasks to try on the demo project](#2-more-tasks-to-try-on-the-demo-project)
 - [3. Benchmark a model on a few tasks](#3-benchmark-a-model-on-a-few-tasks)
 - [4. Compare models](#4-compare-models)
-- [5. Use another provider](#5-use-another-provider)
-- [6. Run the benchmark in the Docker sandbox](#6-run-the-benchmark-in-the-docker-sandbox)
 
 ## 1. Fix a bug with the agent
 
@@ -78,9 +76,7 @@ A quick run on three tasks uses roughly 20 to 40 free requests, depending on the
 uv run agent-bench-eval --model <model-id> --tasks 1 7 9
 ```
 
-`--tasks` takes task numbers (`1` means task 01 only) or parts of task names (`csv`, `rename`). For numbers you
-want to compare, run every task with `--trials 3`. Results go to `evals/results/<model>.json`; rerunning the same
-command resumes where it stopped.
+`--tasks` takes task numbers or parts of task names; see the [CLI reference](../docs/configuration.md).
 
 ## 4. Compare models
 
@@ -102,32 +98,5 @@ On the published results:
 | `cohere/north-mini-code:free` | 15/20 | 0 | 15.1 | 40,031 | 51 |
 ```
 
-## 5. Use another provider
-
-Any OpenAI-compatible endpoint with tool calling works. Set it in `.env`; the key always goes in
-`OPENROUTER_API_KEY`, whatever the provider:
-
-```bash
-# Groq
-LLM_BASE_URL=https://api.groq.com/openai/v1
-OPENROUTER_API_KEY=gsk_...
-LLM_MODEL=<a Groq model with tool calling>
-
-# Ollama on this machine (any non-empty key)
-LLM_BASE_URL=http://localhost:11434/v1
-OPENROUTER_API_KEY=ollama
-LLM_MODEL=<a local model with tool calling>
-```
-
-`LLM_MODEL` sets the default for `agent-bench`; `agent-bench-eval` always needs `--model`.
-
-## 6. Run the benchmark in the Docker sandbox
-
-For unattended runs, run the agent's shell commands in a locked-down container (no network, only the work folder):
-
-```bash
-docker build -t agent-bench-sandbox evals/sandbox
-uv run agent-bench-eval --model <model-id> --tasks 1 --sandbox docker
-```
-
-Sandboxed results are saved to `evals/results/<model>+docker.json`, apart from host runs.
+To use another provider (Groq, Ollama) or the Docker sandbox, see [Installation](../docs/installation.md#other-providers)
+and the README's [Quick start](../README.md#quick-start).
