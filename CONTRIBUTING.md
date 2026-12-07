@@ -14,14 +14,8 @@ For anything larger than a small fix, open an issue first so we can agree on the
 
 ## Set up
 
-You need Python 3.11+ and [uv](https://docs.astral.sh/uv/). An OpenRouter key is only needed to call a model;
-the tests and the task validation make no API calls.
-
-```bash
-git clone https://github.com/yotov721/agent-bench.git
-cd agent-bench
-uv sync --extra dev
-```
+Follow the README's [Quick start](README.md#quick-start) (`uv sync --extra dev`). You only need an API key to
+call a model: the tests and the task validation make no API calls.
 
 ## Before you open a pull request
 
@@ -51,27 +45,8 @@ can be tested without a key. The Docker sandbox tests are skipped when Docker is
 
 ## Adding an eval task
 
-Each task lives in `evals/tasks/NN_short_name/`:
-
-| Path | What it holds |
-|---|---|
-| `task.md` | The instruction the agent receives, written as a user would write it |
-| `project/` | The starting files. The agent works on a copy of this folder |
-| `solution/` | A reference fix, copied over `project/` to prove the task can be passed |
-| `check.py` | The hidden grader. It runs with the work folder as its current directory |
-
-Rules for a task:
-
-1. **It must fail untouched and pass with its solution.** `uv run agent-bench-eval --validate` checks both, and CI
-   runs it on every pull request.
-2. **The grader uses `unittest` and calls `unittest.main()`.** A pass needs exit code 0 *and* unittest's
-   `Ran N tests ... OK` summary, so a solution that exits early can't pass by accident.
-3. **The grader tests the behaviour the instruction asks for, nothing more.** If `task.md` doesn't say it, the
-   grader shouldn't require it. Task 10 shows what happens otherwise (see the README).
-4. **No network, no randomness, under 60 seconds.** Grading must give the same answer every time.
-5. **Graders stay hidden.** Never copy `check.py` or anything derived from it into `project/`.
-6. **Don't change a task after seeing model results.** That fits the benchmark to the answers. Add a new task
-   instead, and say why in the PR.
+Follow [Writing an eval task](docs/writing-tasks.md). The two rules a reviewer will check first: the task must pass
+`--validate`, and a task with published results is never changed afterwards. Add a new task instead.
 
 ## Sharing benchmark results
 
