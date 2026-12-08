@@ -9,6 +9,8 @@ minor version bump.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-08
+
 ### Fixed
 
 - The default model is now `nvidia/nemotron-3.5-lightning:free`. The previous default,
@@ -46,5 +48,6 @@ First release.
 - `run_shell` closes stdin and kills the whole process group afterwards, so nothing it starts outlives it.
 - Local checkout paths are kept out of grader output and committed results.
 
-[Unreleased]: https://github.com/yotov721/agent-bench/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/yotov721/agent-bench/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/yotov721/agent-bench/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/yotov721/agent-bench/releases/tag/v0.1.0
